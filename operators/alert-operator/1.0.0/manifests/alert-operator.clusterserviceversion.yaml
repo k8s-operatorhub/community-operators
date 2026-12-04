@@ -1,0 +1,769 @@
+apiVersion: operators.coreos.com/v1alpha1
+kind: ClusterServiceVersion
+metadata:
+  annotations:
+    alm-examples: |-
+      [
+        {
+          "apiVersion": "alerts.hypersurgery.dev/v1",
+          "kind": "AlertScope",
+          "metadata": {
+            "name": "main"
+          },
+          "spec": {
+            "alertmanager": {
+              "url": "http://alertmanager-operated.monitoring.svc:9093"
+            },
+            "namespaceSelector": {
+              "matchExpressions": [
+                {
+                  "key": "kubernetes.io/metadata.name",
+                  "operator": "NotIn",
+                  "values": [
+                    "kube-system"
+                  ]
+                }
+              ]
+            },
+            "ownership": {
+              "requireRunbook": true,
+              "requireSeverity": [
+                "critical",
+                "warning",
+                "info"
+              ],
+              "teamFrom": [
+                {
+                  "ruleLabel": "team"
+                },
+                {
+                  "objectLabel": "hs/team"
+                },
+                {
+                  "namespaceLabel": "hs/team"
+                }
+              ]
+            },
+            "prometheus": {
+              "resourceRef": {
+                "name": "k8s",
+                "namespace": "monitoring"
+              },
+              "url": "http://prometheus-operated.monitoring.svc:9090"
+            },
+            "quality": {
+              "alwaysSilenced": {
+                "silencedFractionAbove": 0.8
+              },
+              "flapping": {
+                "activationsPerDayAbove": 10,
+                "medianDurationBelow": "10m"
+              },
+              "neverFired": {
+                "after": "30d"
+              },
+              "noisy": {
+                "firingsAbove": 50
+              },
+              "resyncInterval": "15m",
+              "window": "30d"
+            },
+            "queryBudget": {
+              "maxConcurrent": 2,
+              "maxQueriesPerMinute": 120,
+              "timeout": "20s"
+            }
+          }
+        },
+        {
+          "apiVersion": "alerts.hypersurgery.dev/v1",
+          "kind": "AlertSilence",
+          "metadata": {
+            "name": "payments-db-migration",
+            "namespace": "team-payments"
+          },
+          "spec": {
+            "duration": "4h",
+            "matchers": [
+              {
+                "name": "alertname",
+                "value": "PaymentsHighLatency"
+              }
+            ],
+            "owner": "payments",
+            "reason": "Database migration CHG-1234, latency expected to rise for the window",
+            "scopeRef": "main"
+          }
+        }
+      ]
+    capabilities: Basic Install
+    categories: Monitoring
+    containerImage: ghcr.io/aivandrago/alert-operator@sha256:ac6f1ae16f2723273a4c54489928355f67b7521669d80b0453014778fb08e2c0
+    createdAt: "2026-12-04T19:36:38Z"
+    description: An always-current inventory of your Prometheus alert rules with an owner and a measured quality verdict per rule, validation of PrometheusRule objects at the door, and Alertmanager silences as code.
+    features.operators.openshift.io/cnf: "false"
+    features.operators.openshift.io/cni: "false"
+    features.operators.openshift.io/csi: "false"
+    features.operators.openshift.io/disconnected: "false"
+    features.operators.openshift.io/fips-compliant: "false"
+    features.operators.openshift.io/proxy-aware: "false"
+    features.operators.openshift.io/tls-profiles: "false"
+    features.operators.openshift.io/token-auth-aws: "false"
+    features.operators.openshift.io/token-auth-azure: "false"
+    features.operators.openshift.io/token-auth-gcp: "false"
+    olm.skipRange: <1.0.0
+    operatorframework.io/suggested-namespace: alert-operator-system
+    operators.operatorframework.io/builder: operator-sdk-v1.42.3
+    operators.operatorframework.io/internal-objects: '["alertrules.alerts.hypersurgery.dev"]'
+    operators.operatorframework.io/project_layout: go.kubebuilder.io/v4
+    repository: https://github.com/aivandrago/alert-operator
+    support: https://github.com/aivandrago/alert-operator/issues
+  name: alert-operator.v1.0.0
+  namespace: placeholder
+spec:
+  apiservicedefinitions: {}
+  customresourcedefinitions:
+    owned:
+      - description: |-
+          AlertRule is a read-only mirror of one alerting rule with its owner and quality verdict.
+          The operator creates, updates and deletes these objects; nobody else writes them.
+        displayName: Alert Rule
+        kind: AlertRule
+        name: alertrules.alerts.hypersurgery.dev
+        specDescriptors:
+          - description: annotations of the rule.
+            displayName: Annotations
+            path: annotations
+          - description: expr is the PromQL expression.
+            displayName: Expression
+            path: expr
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: for is how long the expression must hold before the alert fires.
+            displayName: For
+            path: for
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: keepFiringFor is how long the alert keeps firing after the expression stops holding.
+            displayName: Keep Firing For
+            path: keepFiringFor
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: labels of the rule.
+            displayName: Labels
+            path: labels
+          - description: scopeRef is the name of the AlertScope this rule was found in.
+            displayName: Scope
+            path: scopeRef
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: source says where the rule is defined.
+            displayName: Source
+            path: source
+        statusDescriptors:
+          - description: 'conditions: Healthy (False with the most severe finding as reason).'
+            displayName: Conditions
+            path: conditions
+            x-descriptors:
+              - urn:alm:descriptor:io.kubernetes.conditions
+          - description: findings on the rule, most severe first.
+            displayName: Findings
+            path: findings
+          - description: findingsSummary lists the finding types, comma-separated, for kubectl get.
+            displayName: Findings Summary
+            path: findingsSummary
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: firstSeen is when the operator first found the rule.
+            displayName: First Seen
+            path: firstSeen
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: |-
+              identity is the rule's stable id: scope, source, group and alert name. It survives
+              edits of the expression, duration and labels.
+            displayName: Identity
+            path: identity
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: |-
+              lastEvaluated is when the quality was last measured. It stops moving while Prometheus
+              cannot be read: the verdict is then stale.
+            displayName: Last Evaluated
+            path: lastEvaluated
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: 'loaded: Prometheus has loaded the rule.'
+            displayName: Loaded
+            path: loaded
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: notLoadedReason explains why a defined rule is not loaded, when it is known.
+            displayName: Not Loaded Reason
+            path: notLoadedReason
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: quality is the rule's measured behaviour.
+            displayName: Quality
+            path: quality
+          - description: team owning the rule; "<none>" when no source names one.
+            displayName: Team
+            path: team
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: window of history the quality was measured over.
+            displayName: Window
+            path: window
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+        version: v1
+      - description: |-
+          AlertRule is a read-only mirror of one alerting rule with its owner and quality verdict.
+          The operator creates, updates and deletes these objects; nobody else writes them.
+        displayName: Alert Rule
+        kind: AlertRule
+        name: alertrules.alerts.hypersurgery.dev
+        version: v1alpha1
+      - description: |-
+          AlertScope declares where the operator reads alert rules from (one Prometheus and,
+          optionally, its Alertmanager), which PrometheusRule objects belong to the inventory, and how
+          each rule is judged.
+        displayName: Alert Scope
+        kind: AlertScope
+        name: alertscopes.alerts.hypersurgery.dev
+        resources:
+          - kind: AlertRule
+            name: ""
+            version: v1
+          - kind: Event
+            name: ""
+            version: v1
+        specDescriptors:
+          - description: alertmanager the silences are read from. Without it AlwaysSilenced is not evaluated.
+            displayName: Alertmanager
+            path: alertmanager
+          - description: |-
+              namespaceSelector picks the namespaces whose PrometheusRule objects belong to this
+              scope. Empty selects all namespaces.
+            displayName: Namespace Selector
+            path: namespaceSelector
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:selector:core:v1:Namespace
+          - description: 'ownership: where the team comes from and which hygiene rules apply.'
+            displayName: Ownership
+            path: ownership
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:advanced
+          - description: prometheus the rules and their history are read from.
+            displayName: Prometheus
+            path: prometheus
+          - description: 'quality: the history window and the thresholds of each verdict.'
+            displayName: Quality
+            path: quality
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:advanced
+          - description: queryBudget bounds the load on Prometheus and Alertmanager.
+            displayName: Query Budget
+            path: queryBudget
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:advanced
+          - description: 'silences is the policy for AlertSilence objects of this scope (v0.3): off by default.'
+            displayName: Silences
+            path: silences
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:advanced
+        statusDescriptors:
+          - description: |-
+              conditions: Ready (reasons Synced, PrometheusUnreachable, AlertmanagerUnreachable,
+              BudgetExhausted, Conflict, InvalidSpec).
+            displayName: Conditions
+            path: conditions
+            x-descriptors:
+              - urn:alm:descriptor:io.kubernetes.conditions
+          - description: |-
+              conflicts lists AlertRule objects the operator wanted to write but did not, because an
+              object of that name exists and is not its own (namespace/name).
+            displayName: Conflicts
+            path: conflicts
+          - description: |-
+              effectiveWindow is the history window actually used: spec.quality.window, capped to the
+              retention Prometheus reports.
+            displayName: Effective Window
+            path: effectiveWindow
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: findings counts the rules with each finding type.
+            displayName: Findings by Type
+            path: findings
+          - description: findingsTotal is the number of findings on all rules of the scope.
+            displayName: Findings
+            path: findingsTotal
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:number
+          - description: lastSync is the time of the last complete, successful sync.
+            displayName: Last Sync
+            path: lastSync
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: observedGeneration is the generation of the spec this status describes.
+            displayName: Observed Generation
+            path: observedGeneration
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:number
+          - description: rules counts the alerting rules in the scope.
+            displayName: Rules
+            path: rules
+          - description: teams lists rule and finding counts per team, sorted by team.
+            displayName: Teams
+            path: teams
+        version: v1
+      - description: |-
+          AlertScope declares where the operator reads alert rules from (one Prometheus and,
+          optionally, its Alertmanager), which PrometheusRule objects belong to the inventory, and how
+          each rule is judged.
+        displayName: Alert Scope
+        kind: AlertScope
+        name: alertscopes.alerts.hypersurgery.dev
+        version: v1alpha1
+      - description: |-
+          AlertSilence is an Alertmanager silence declared as code: matchers, an owner, a reason and a
+          mandatory end, limited to the namespace's own alerts. The operator creates the silence, keeps
+          it in step and expires it when the object is deleted (docs/silences.md).
+        displayName: Alert Silence
+        kind: AlertSilence
+        name: alertsilences.alerts.hypersurgery.dev
+        resources:
+          - kind: Event
+            name: ""
+            version: v1
+        specDescriptors:
+          - description: |-
+              dryRun only proposes: the status shows the silence and the alerts it would match, and
+              nothing is written to Alertmanager.
+            displayName: Dry Run
+            path: dryRun
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:booleanSwitch
+          - description: |-
+              duration is how long the silence lasts from its start. Between 1m and 90d; the scope's
+              silences.maxDuration may allow less.
+            displayName: Duration
+            path: duration
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: expiresAt is when the silence ends.
+            displayName: Expires At
+            path: expiresAt
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: matchers select the alerts to silence.
+            displayName: Matchers
+            path: matchers
+          - description: owner is the team the silence is for.
+            displayName: Owner
+            path: owner
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: reason says why, for whoever finds the silence later.
+            displayName: Reason
+            path: reason
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: |-
+              scopeRef names the AlertScope whose Alertmanager gets the silence and whose policy
+              applies.
+            displayName: Scope
+            path: scopeRef
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: 'startsAt is when the silence begins; default: when the object is created.'
+            displayName: Starts At
+            path: startsAt
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+        statusDescriptors:
+          - description: 'conditions: Ready.'
+            displayName: Conditions
+            path: conditions
+            x-descriptors:
+              - urn:alm:descriptor:io.kubernetes.conditions
+          - description: endsAt is when the silence ends.
+            displayName: Ends At
+            path: endsAt
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: matchedAlerts is how many alerts Alertmanager currently has that the matchers match.
+            displayName: Matched Alerts
+            path: matchedAlerts
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:number
+          - description: message explains the state, in particular why an object was rejected.
+            displayName: Message
+            path: message
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: observedGeneration is the generation the status describes.
+            displayName: Observed Generation
+            path: observedGeneration
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:number
+          - description: proposed is the silence, as the operator would write it.
+            displayName: Proposed Silence
+            path: proposed
+          - description: silenceID is the silence's ID in Alertmanager.
+            displayName: Silence ID
+            path: silenceID
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: specHash identifies the spec the silence was written for.
+            displayName: Spec Hash
+            path: specHash
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: startsAt is when the silence begins.
+            displayName: Starts At
+            path: startsAt
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+          - description: state of the silence.
+            displayName: State
+            path: state
+            x-descriptors:
+              - urn:alm:descriptor:com.tectonic.ui:text
+        version: v1
+      - description: |-
+          AlertSilence is an Alertmanager silence declared as code: matchers, an owner, a reason and a
+          mandatory end, limited to the namespace's own alerts. The operator creates the silence, keeps
+          it in step and expires it when the object is deleted (docs/silences.md).
+        displayName: Alert Silence
+        kind: AlertSilence
+        name: alertsilences.alerts.hypersurgery.dev
+        version: v1alpha1
+  description: |
+    Alert Operator keeps an always-current inventory of the Prometheus alerting rules in a
+    cluster, with an owner and a measured quality verdict per rule, and turns the wiki page
+    "our alerts" into something generated from the cluster itself.
+
+    ## What it does
+
+    * **Inventory and report card.** An `AlertScope` names a Prometheus (and optionally its
+      Alertmanager). The operator joins the `PrometheusRule` objects that should run with what
+      Prometheus actually loaded, and writes one read-only `AlertRule` per alerting rule, in
+      the rule's namespace, with its team and findings: `NotLoaded` (with the selector that
+      misses it), `LoadError`, `DeadQuery` (a selector that matches no series), `NeverFired`,
+      `Noisy`, `Flapping`, `AlwaysSilenced`, `Unowned`, `NoRunbook`, `NoSeverity`. History
+      comes from Prometheus itself, within a query budget you set.
+    * **Validation at the door.** A validating webhook checks `PrometheusRule` objects with
+      the same checks: warn mode by default, enforce per namespace with a label. It fails
+      open, so an operator that is down never blocks a change.
+    * **Silences as code (opt-in).** An `AlertSilence` with an owner, a reason and a mandatory
+      end becomes an Alertmanager silence, limited to the namespace's own alerts. The operator
+      only ever changes or expires silences it created.
+
+    Metrics `hs_alert_*`, Kubernetes Events per finding, and nothing leaves the cluster. The
+    API is `alerts.hypersurgery.dev/v1` with a written compatibility promise; `v1alpha1` is
+    still served, deprecated.
+
+    ## Before you install
+
+    The operator needs prometheus-operator's CRDs (`PrometheusRule`, `Prometheus`), from
+    kube-prometheus-stack or the Prometheus Operator, and a Prometheus it can reach over HTTP.
+    Install it in all namespaces (the only install mode: it watches `PrometheusRule` objects
+    and namespaces cluster-wide).
+
+    ## Compared with the Helm chart
+
+    The Helm chart is the primary way to install and has more options: two replicas with a
+    PodDisruptionBudget, the ValidatingAdmissionPolicy that lets only the operator write
+    `AlertRule` objects, NetworkPolicies, the ServiceMonitor, the operator's own alerting rules
+    and the Grafana dashboard. The OLM bundle installs the operator, its CRDs, RBAC and the
+    webhook (in warn mode); writes to Alertmanager are off until you turn them on through the
+    Subscription (see the OLM guide).
+
+    [Documentation](https://github.com/aivandrago/alert-operator/tree/main/docs) ·
+    [OLM guide](https://github.com/aivandrago/alert-operator/blob/main/docs/olm.md) ·
+    [Source](https://github.com/aivandrago/alert-operator)
+  displayName: Alert Operator
+  icon:
+    - base64data: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJBbGVydCBPcGVyYXRvciI+PHJlY3Qgd2lkdGg9IjMyIiBoZWlnaHQ9IjMyIiByeD0iOCIgZmlsbD0iIzBmMTYyYSIvPjxwYXRoIGQ9Ik0xMCAyMVYxNGE2IDYgMCAwIDEgMTIgMHY3IiBmaWxsPSJub25lIiBzdHJva2U9IiMyZGQ0YmYiIHN0cm9rZS13aWR0aD0iMi40IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48cGF0aCBkPSJNOCAyMWgxNiIgc3Ryb2tlPSIjOGI1Y2Y2IiBzdHJva2Utd2lkdGg9IjIuNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PGNpcmNsZSBjeD0iMTYiIGN5PSIyNSIgcj0iMiIgZmlsbD0iIzYwYTVmYSIvPjwvc3ZnPg==
+      mediatype: image/svg+xml
+  install:
+    spec:
+      clusterPermissions:
+        - rules:
+            - apiGroups:
+                - ""
+              resources:
+                - namespaces
+              verbs:
+                - get
+                - list
+                - watch
+            - apiGroups:
+                - alerts.hypersurgery.dev
+              resources:
+                - alertrules
+              verbs:
+                - create
+                - delete
+                - get
+                - list
+                - patch
+                - update
+                - watch
+            - apiGroups:
+                - alerts.hypersurgery.dev
+              resources:
+                - alertrules/status
+                - alertscopes/status
+                - alertsilences/status
+              verbs:
+                - get
+                - patch
+                - update
+            - apiGroups:
+                - alerts.hypersurgery.dev
+              resources:
+                - alertscopes
+              verbs:
+                - get
+                - list
+                - watch
+            - apiGroups:
+                - alerts.hypersurgery.dev
+              resources:
+                - alertsilences
+              verbs:
+                - get
+                - list
+                - patch
+                - update
+                - watch
+            - apiGroups:
+                - alerts.hypersurgery.dev
+              resources:
+                - alertsilences/finalizers
+              verbs:
+                - update
+            - apiGroups:
+                - apiextensions.k8s.io
+              resourceNames:
+                - alertrules.alerts.hypersurgery.dev
+                - alertscopes.alerts.hypersurgery.dev
+                - alertsilences.alerts.hypersurgery.dev
+              resources:
+                - customresourcedefinitions
+              verbs:
+                - get
+            - apiGroups:
+                - apiextensions.k8s.io
+              resourceNames:
+                - alertrules.alerts.hypersurgery.dev
+                - alertscopes.alerts.hypersurgery.dev
+                - alertsilences.alerts.hypersurgery.dev
+              resources:
+                - customresourcedefinitions/status
+              verbs:
+                - get
+                - update
+            - apiGroups:
+                - events.k8s.io
+              resources:
+                - events
+              verbs:
+                - create
+                - patch
+            - apiGroups:
+                - monitoring.coreos.com
+              resources:
+                - prometheuses
+                - prometheusrules
+              verbs:
+                - get
+                - list
+                - watch
+            - apiGroups:
+                - authentication.k8s.io
+              resources:
+                - tokenreviews
+              verbs:
+                - create
+            - apiGroups:
+                - authorization.k8s.io
+              resources:
+                - subjectaccessreviews
+              verbs:
+                - create
+          serviceAccountName: alert-operator-controller-manager
+      deployments:
+        - label:
+            app.kubernetes.io/managed-by: kustomize
+            app.kubernetes.io/name: alert-operator
+            control-plane: controller-manager
+          name: alert-operator-controller-manager
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app.kubernetes.io/name: alert-operator
+                control-plane: controller-manager
+            strategy: {}
+            template:
+              metadata:
+                annotations:
+                  kubectl.kubernetes.io/default-container: manager
+                labels:
+                  app.kubernetes.io/name: alert-operator
+                  control-plane: controller-manager
+              spec:
+                containers:
+                  - args:
+                      - --metrics-bind-address=:8443
+                      - --leader-elect
+                      - --health-probe-bind-address=:8081
+                      - --enable-webhook
+                    command:
+                      - /manager
+                    env:
+                      - name: POD_NAMESPACE
+                        valueFrom:
+                          fieldRef:
+                            fieldPath: metadata.namespace
+                    image: ghcr.io/aivandrago/alert-operator@sha256:ac6f1ae16f2723273a4c54489928355f67b7521669d80b0453014778fb08e2c0
+                    livenessProbe:
+                      httpGet:
+                        path: /healthz
+                        port: 8081
+                      initialDelaySeconds: 15
+                      periodSeconds: 20
+                    name: manager
+                    ports:
+                      - containerPort: 9443
+                        name: webhook-server
+                        protocol: TCP
+                    readinessProbe:
+                      httpGet:
+                        path: /readyz
+                        port: 8081
+                      initialDelaySeconds: 5
+                      periodSeconds: 10
+                    resources:
+                      limits:
+                        cpu: 500m
+                        memory: 128Mi
+                      requests:
+                        cpu: 10m
+                        memory: 64Mi
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      capabilities:
+                        drop:
+                          - ALL
+                      readOnlyRootFilesystem: true
+                securityContext:
+                  runAsNonRoot: true
+                  seccompProfile:
+                    type: RuntimeDefault
+                serviceAccountName: alert-operator-controller-manager
+                terminationGracePeriodSeconds: 10
+      permissions:
+        - rules:
+            - apiGroups:
+                - ""
+              resources:
+                - configmaps
+              verbs:
+                - get
+                - list
+                - watch
+                - create
+                - update
+                - patch
+                - delete
+            - apiGroups:
+                - coordination.k8s.io
+              resources:
+                - leases
+              verbs:
+                - get
+                - list
+                - watch
+                - create
+                - update
+                - patch
+                - delete
+            - apiGroups:
+                - ""
+              resources:
+                - events
+              verbs:
+                - create
+                - patch
+            - apiGroups:
+                - ""
+              resources:
+                - secrets
+              verbs:
+                - get
+          serviceAccountName: alert-operator-controller-manager
+    strategy: deployment
+  installModes:
+    - supported: false
+      type: OwnNamespace
+    - supported: false
+      type: SingleNamespace
+    - supported: false
+      type: MultiNamespace
+    - supported: true
+      type: AllNamespaces
+  keywords:
+    - prometheus
+    - alertmanager
+    - alerting
+    - alert rules
+    - silences
+    - monitoring
+    - inventory
+  links:
+    - name: Documentation
+      url: https://github.com/aivandrago/alert-operator/tree/main/docs
+    - name: Source
+      url: https://github.com/aivandrago/alert-operator
+    - name: OLM guide
+      url: https://github.com/aivandrago/alert-operator/blob/main/docs/olm.md
+  maintainers:
+    - email: feverondiva@proton.me
+      name: Ivan Drago
+  maturity: stable
+  minKubeVersion: 1.30.0
+  provider:
+    name: hypersurgery.dev
+    url: https://hypersurgery.dev
+  relatedImages:
+    - image: ghcr.io/aivandrago/alert-operator@sha256:ac6f1ae16f2723273a4c54489928355f67b7521669d80b0453014778fb08e2c0
+      name: manager
+    - image: ghcr.io/aivandrago/alert-operator@sha256:ac6f1ae16f2723273a4c54489928355f67b7521669d80b0453014778fb08e2c0
+      name: alert-operator-ac6f1ae16f2723273a4c54489928355f67b7521669d80b0453014778fb08e2c0-annotation
+  version: 1.0.0
+  webhookdefinitions:
+    - admissionReviewVersions:
+        - v1
+      containerPort: 443
+      deploymentName: alert-operator-controller-manager
+      failurePolicy: Ignore
+      generateName: prometheusrules.alerts.hypersurgery.dev
+      rules:
+        - apiGroups:
+            - monitoring.coreos.com
+          apiVersions:
+            - v1
+          operations:
+            - CREATE
+            - UPDATE
+          resources:
+            - prometheusrules
+      sideEffects: None
+      targetPort: 9443
+      timeoutSeconds: 5
+      type: ValidatingAdmissionWebhook
+      webhookPath: /validate-monitoring-coreos-com-v1-prometheusrule

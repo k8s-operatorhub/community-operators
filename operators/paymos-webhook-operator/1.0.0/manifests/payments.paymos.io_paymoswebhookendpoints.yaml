@@ -1,0 +1,182 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: paymoswebhookendpoints.payments.paymos.io
+  labels:
+    app.kubernetes.io/name: paymos-webhook-operator
+    app.kubernetes.io/managed-by: olm
+spec:
+  group: payments.paymos.io
+  names:
+    kind: PaymosWebhookEndpoint
+    listKind: PaymosWebhookEndpointList
+    plural: paymoswebhookendpoints
+    singular: paymoswebhookendpoint
+    shortNames:
+      - pwe
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Secret
+          type: string
+          jsonPath: .spec.secretRef.name
+        - name: Ready
+          type: boolean
+          jsonPath: .status.ready
+        - name: Rotating
+          type: boolean
+          jsonPath: .status.hasPreviousSecret
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          description: PaymosWebhookEndpoint configures fail-closed Paymos X-Webhook-Signature HMAC-SHA256 verification and dual-secret rotation backed by a same-namespace Kubernetes Secret.
+          type: object
+          required:
+            - spec
+          properties:
+            apiVersion:
+              description: APIVersion defines the versioned schema of this representation of an object.
+              type: string
+            kind:
+              description: Kind is a string value representing the REST resource this object represents.
+              type: string
+            metadata:
+              type: object
+            spec:
+              description: Desired Paymos webhook verification policy and Secret reference.
+              type: object
+              required:
+                - secretRef
+              properties:
+                secretRef:
+                  description: Reference to a Kubernetes Secret in the same namespace containing Paymos webhook signing secrets.
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      description: Name of the Kubernetes Secret in the same namespace.
+                      type: string
+                      minLength: 1
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                    secretKey:
+                      description: Key in the Secret data map holding the primary Paymos webhook signing secret.
+                      type: string
+                      default: webhook-secret
+                      minLength: 1
+                      maxLength: 253
+                      pattern: '^[-._a-zA-Z0-9]+$'
+                    previousSecretKey:
+                      description: Optional key in the Secret data map holding the rotating previous Paymos webhook signing secret.
+                      type: string
+                      default: previous-webhook-secret
+                      minLength: 1
+                      maxLength: 253
+                      pattern: '^[-._a-zA-Z0-9]+$'
+                maxAgeSeconds:
+                  description: Maximum accepted webhook timestamp age in seconds (replay window).
+                  type: integer
+                  format: int64
+                  default: 300
+                  minimum: 0
+                  maximum: 86400
+                maxFutureSkewSeconds:
+                  description: Maximum accepted future clock skew in seconds for webhook timestamps.
+                  type: integer
+                  format: int64
+                  default: 300
+                  minimum: 0
+                  maximum: 86400
+                maxBodyBytes:
+                  description: Maximum accepted raw webhook payload size in bytes (capped at 1 MiB).
+                  type: integer
+                  format: int64
+                  default: 1048576
+                  minimum: 1
+                  maximum: 1048576
+                verifyEndpointEnabled:
+                  description: Enables verification requests for this endpoint on the operator HTTP verification sidecar (POST /verify).
+                  type: boolean
+                  default: true
+                allowedEventTypes:
+                  description: Optional allowlist restricting accepted Paymos webhook event types to a subset of the 18 canonical Paymos events.
+                  type: array
+                  maxItems: 18
+                  items:
+                    type: string
+                    enum:
+                      - invoice.awaiting_payment
+                      - invoice.confirming
+                      - invoice.paid
+                      - invoice.paid_over
+                      - invoice.underpaid_waiting
+                      - invoice.underpaid
+                      - invoice.expired
+                      - invoice.cancelled
+                      - invoice.paid_late
+                      - payment_channel.deposit.confirming
+                      - payment_channel.deposit.confirmed
+                      - payment_channel.deposit.reorged
+                      - withdrawal.created
+                      - withdrawal.processing
+                      - withdrawal.completed
+                      - withdrawal.failed
+                      - withdrawal.cancelled
+                      - withdrawal.completion_rewound
+            status:
+              description: Observed non-sensitive reconciliation state for the PaymosWebhookEndpoint.
+              type: object
+              properties:
+                observedGeneration:
+                  description: Most recent metadata.generation reconciled by the operator.
+                  type: integer
+                  format: int64
+                ready:
+                  description: Indicates whether the referenced Secret has been validated and the endpoint is active.
+                  type: boolean
+                hasPreviousSecret:
+                  description: Indicates whether a valid rotating previous webhook signing secret is active alongside the primary secret.
+                  type: boolean
+                secretResourceVersion:
+                  description: Observed resourceVersion of the referenced Kubernetes Secret.
+                  type: string
+                lastValidatedTime:
+                  description: RFC 3339 timestamp of the last reconciliation validation pass.
+                  type: string
+                conditions:
+                  description: Standard Kubernetes reconciliation conditions (never contains secret material).
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                        enum:
+                          - "True"
+                          - "False"
+                          - "Unknown"
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string

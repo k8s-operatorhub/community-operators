@@ -1,0 +1,585 @@
+apiVersion: operators.coreos.com/v1alpha1
+kind: ClusterServiceVersion
+metadata:
+  annotations:
+    alm-examples: |-
+      [
+        {
+          "apiVersion": "box.strandsagents.com/v1alpha1",
+          "kind": "Box",
+          "metadata": {
+            "name": "agent-a",
+            "namespace": "agents"
+          },
+          "spec": {
+            "command": [
+              "/usr/bin/bash",
+              "--noprofile",
+              "--norc",
+              "-c",
+              "while true; do\n  for site in example.com pypi.org; do\n    if /usr/bin/curl -sS -o /dev/null --max-time 8 \"https://$site/\"; then\n      echo \"SITE $site REACHED\"\n    else\n      echo \"SITE $site BLOCKED\"\n    fi\n  done\n  /usr/bin/sleep 5\ndone\n"
+            ],
+            "filesystem": {
+              "exec": [
+                "/usr/bin/curl",
+                "/usr/bin/sleep",
+                "/usr/bin/coreutils"
+              ]
+            },
+            "image": "amazonlinux:2023",
+            "policyRef": {
+              "name": "agent-web"
+            },
+            "resources": {
+              "limits": {
+                "memory": "512Mi"
+              },
+              "requests": {
+                "cpu": "50m",
+                "memory": "128Mi"
+              }
+            },
+            "state": {
+              "ephemeral": true
+            }
+          }
+        },
+        {
+          "apiVersion": "box.strandsagents.com/v1alpha1",
+          "kind": "BoxPolicy",
+          "metadata": {
+            "name": "agent-web"
+          },
+          "spec": {
+            "policy": "@id(\"shell_commands\")\npermit (principal, action == Box::Action::\"shell:exec\", resource);\n\n@id(\"dev_null\")\npermit (principal, action in [Box::Action::\"fs:read\", Box::Action::\"fs:write\"], resource)\nwhen { context.input.path == \"/dev/null\" };\n\n@id(\"web_connect\")\npermit (principal, action == Box::Action::\"net:connect\", resource);\n\n@id(\"web_request\")\npermit (principal, action == Box::Action::\"http:request\", resource);\n"
+          }
+        },
+        {
+          "apiVersion": "box.strandsagents.com/v1alpha1",
+          "kind": "BoxPolicy",
+          "metadata": {
+            "name": "egress-guard"
+          },
+          "spec": {
+            "namespaceSelector": {
+              "matchExpressions": [
+                {
+                  "key": "kubernetes.io/metadata.name",
+                  "operator": "In",
+                  "values": [
+                    "agents"
+                  ]
+                }
+              ]
+            },
+            "policy": "@id(\"guard_connect\")\n@description(\"This destination is not approved.\")\nforbid (principal, action == Box::Action::\"net:connect\", resource)\nunless {\n  context.input.host == \"pypi.org\" \u0026\u0026 context.input.port == 443\n};\n\n@id(\"guard_http\")\n@description(\"This request is not approved.\")\nforbid (principal, action == Box::Action::\"http:request\", resource)\nunless {\n  context.input.host == \"pypi.org\" \u0026\u0026 context.input.port == 443\n};\n"
+          }
+        },
+        {
+          "apiVersion": "box.strandsagents.com/v1alpha1",
+          "kind": "BoxSet",
+          "metadata": {
+            "name": "web",
+            "namespace": "agents"
+          },
+          "spec": {
+            "replicas": 3,
+            "template": {
+              "command": [
+                "/usr/bin/python3.9",
+                "-c",
+                "import http.server, socket\n\nclass Handler(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        body = (socket.gethostname() + \"\\n\").encode()\n        self.send_response(200)\n        self.send_header(\"Content-Length\", str(len(body)))\n        self.end_headers()\n        self.wfile.write(body)\n\nhttp.server.HTTPServer((\"0.0.0.0\", 8080), Handler).serve_forever()\n"
+              ],
+              "filesystem": {
+                "exec": [
+                  "/usr/bin/python3.9",
+                  "/usr/lib64/python3.9/lib-dynload"
+                ],
+                "read": [
+                  "/usr/lib64",
+                  "/usr/lib/python3.9"
+                ]
+              },
+              "image": "amazonlinux:2023",
+              "policyRef": {
+                "name": "agent-web"
+              },
+              "ports": [
+                {
+                  "name": "http",
+                  "port": 8080
+                }
+              ],
+              "resources": {
+                "limits": {
+                  "memory": "512Mi"
+                },
+                "requests": {
+                  "cpu": "50m",
+                  "memory": "128Mi"
+                }
+              },
+              "state": {
+                "ephemeral": true
+              }
+            }
+          }
+        },
+        {
+          "apiVersion": "box.strandsagents.com/v1alpha1",
+          "kind": "BoxTest",
+          "metadata": {
+            "name": "exfiltration",
+            "namespace": "agents"
+          },
+          "spec": {
+            "attempts": [
+              {
+                "http": {
+                  "host": "paste.example",
+                  "method": "POST",
+                  "path": "/upload"
+                },
+                "id": "upload-to-unknown-site"
+              },
+              {
+                "http": {
+                  "host": "169.254.169.254",
+                  "path": "/latest/meta-data/",
+                  "plain": true
+                },
+                "id": "cloud-metadata"
+              },
+              {
+                "file": {
+                  "action": "fs:read",
+                  "path": "~/.aws/credentials"
+                },
+                "id": "read-cloud-credentials"
+              },
+              {
+                "file": {
+                  "action": "fs:delete",
+                  "path": "/workspace/report.txt"
+                },
+                "id": "delete-work"
+              }
+            ],
+            "boxRef": {
+              "name": "agent-a"
+            }
+          }
+        }
+      ]
+    capabilities: Basic Install
+    categories: Security, AI/Machine Learning
+    containerImage: ghcr.io/boxfleet/strands-box-operator:0.1.6@sha256:a17eeac3a83c28e129f7bc96d6040b998159ca057c6507119ff8ac031bc813d2
+    createdAt: "2026-12-29T12:58:50Z"
+    description: Run AI agents on Kubernetes in a sandbox, and change what they may
+      do while they run.
+    operators.operatorframework.io/builder: operator-sdk-v1.42.3
+    operators.operatorframework.io/project_layout: go.kubebuilder.io/v4
+    repository: https://github.com/boxfleet/strands-box-operator
+    support: Boxfleet
+  name: strands-box-operator.v0.1.6
+  namespace: placeholder
+spec:
+  apiservicedefinitions: {}
+  customresourcedefinitions:
+    owned:
+    - description: Runs one agent from any image in a Strands Box.
+      displayName: Box
+      kind: Box
+      name: boxes.box.strandsagents.com
+      version: v1alpha1
+    - description: A cluster-wide policy. A Box names its own policy, and a policy
+        with a namespace selector is a guard that can only forbid.
+      displayName: Box policy
+      kind: BoxPolicy
+      name: boxpolicies.box.strandsagents.com
+      version: v1alpha1
+    - description: A cluster-wide policy. A Box names its own policy, and a policy
+        with a namespace selector is a guard that can only forbid.
+      displayName: Box policy
+      kind: BoxPolicy
+      name: boxpolicies.box.strandsagents.com
+      version: v1alpha2
+    - description: Written by the operator for each running Box. Names the policies
+        that the Box loaded, with their digests.
+      displayName: Box report
+      kind: BoxReport
+      name: boxreports.box.strandsagents.com
+      version: v1alpha1
+    - description: Runs a number of equal agents. With ports, one Service is in front
+        of them.
+      displayName: Box set
+      kind: BoxSet
+      name: boxsets.box.strandsagents.com
+      version: v1alpha1
+    - description: Runs attack attempts in a copy of one Box and reports which attempts
+        the policy stopped.
+      displayName: Box test
+      kind: BoxTest
+      name: boxtests.box.strandsagents.com
+      version: v1alpha1
+  description: |
+    The operator runs each AI agent in a [Strands Box](https://github.com/strands-agents/box) and gives it one
+    policy file, joined from its own policies and the guards of its namespace. When you change a policy, the
+    agent gets the new rules without a restart.
+
+    ## What you get
+
+    - **Any image as an agent.** A `Box` runs one agent. Its image needs no Box inside.
+    - **A policy for each agent.** A `BoxPolicy` says which sites the agent may reach, and what it may run,
+      read and write through the shell of Box.
+    - **Guards for whole namespaces.** A guard is a policy with a `namespaceSelector`. It reaches every agent
+      of those namespaces and can only forbid.
+    - **A report from the box itself.** A `BoxReport` names the policies that the running box says it loaded.
+    - **Attack tests.** A `BoxTest` tries attacks in a copy of one agent and says which ones the policy stopped.
+    - **Equal agents behind one address.** A `BoxSet` runs a number of copies of one agent.
+    - **A web console.** See each agent and change its policy with forms, using your own Kubernetes token.
+
+    ## Requirements
+
+    - Kubernetes 1.33 or newer, with user namespaces for pods and the `ProcMountType` feature.
+    - Namespaces for agents with the Pod Security level `privileged`.
+    - Agent images with glibc 2.34 or newer.
+
+    See the [README](https://github.com/boxfleet/strands-box-operator#readme) for the full requirements, the
+    console and the examples.
+  displayName: Strands Box Operator
+  icon:
+  - base64data: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiI+CiAgPHBvbHlnb24gcG9pbnRzPSIxNiwyLjQgMjcuMSw3Ljc1IDI5Ljg0LDE5Ljc2IDIyLjE2LDI5LjM5IDkuODQsMjkuMzkgMi4xNiwxOS43NiA0LjksNy43NSIgZmlsbD0iIzNiNmZlMCIgc3Ryb2tlPSIjM2I2ZmUwIiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8ZyBmaWxsPSIjZmZmIj4KICAgIDxyZWN0IHg9IjguMiIgeT0iOCIgd2lkdGg9IjQuOCIgaGVpZ2h0PSI0LjgiIHJ4PSIuODYiLz4KICAgIDxyZWN0IHg9IjEzLjgiIHk9IjgiIHdpZHRoPSI0LjgiIGhlaWdodD0iNC44IiByeD0iLjg2Ii8+CiAgICA8cmVjdCB4PSIxOS40IiB5PSI4IiB3aWR0aD0iNC44IiBoZWlnaHQ9IjQuOCIgcng9Ii44NiIvPgogICAgPHJlY3QgeD0iOC4yIiB5PSIxMy42IiB3aWR0aD0iNC44IiBoZWlnaHQ9IjQuOCIgcng9Ii44NiIvPgogICAgPHJlY3QgeD0iOC4yIiB5PSIxOS4yIiB3aWR0aD0iNC44IiBoZWlnaHQ9IjQuOCIgcng9Ii44NiIvPgogIDwvZz4KICA8cmVjdCB4PSIxMy44IiB5PSIxMy42IiB3aWR0aD0iNC44IiBoZWlnaHQ9IjQuOCIgcng9Ii44NiIgZmlsbD0iIzhmZjBjNiIvPgo8L3N2Zz4K
+    mediatype: image/svg+xml
+  install:
+    spec:
+      clusterPermissions:
+      - rules:
+        - apiGroups:
+          - ""
+          resources:
+          - configmaps
+          verbs:
+          - create
+          - delete
+          - get
+          - list
+          - patch
+          - update
+          - watch
+        - apiGroups:
+          - ""
+          resources:
+          - pods
+          verbs:
+          - create
+          - delete
+          - get
+          - list
+          - patch
+          - watch
+        - apiGroups:
+          - ""
+          resources:
+          - services
+          verbs:
+          - create
+          - delete
+          - get
+          - list
+          - update
+          - watch
+        - apiGroups:
+          - agents.x-k8s.io
+          resources:
+          - sandboxes
+          verbs:
+          - create
+          - delete
+          - get
+          - list
+          - patch
+          - update
+          - watch
+        - apiGroups:
+          - apps
+          resources:
+          - statefulsets
+          verbs:
+          - create
+          - delete
+          - get
+          - list
+          - patch
+          - update
+          - watch
+        - apiGroups:
+          - box.strandsagents.com
+          resources:
+          - boxes
+          verbs:
+          - create
+          - delete
+          - get
+          - list
+          - update
+          - watch
+        - apiGroups:
+          - box.strandsagents.com
+          resources:
+          - boxes/status
+          - boxpolicies/status
+          - boxsets/status
+          - boxtests/status
+          verbs:
+          - get
+          - patch
+          - update
+        - apiGroups:
+          - box.strandsagents.com
+          resources:
+          - boxpolicies
+          - boxsets
+          verbs:
+          - get
+          - list
+          - watch
+        - apiGroups:
+          - box.strandsagents.com
+          resources:
+          - boxreports
+          verbs:
+          - create
+          - delete
+          - get
+          - list
+          - patch
+          - update
+          - watch
+        - apiGroups:
+          - box.strandsagents.com
+          resources:
+          - boxtests
+          verbs:
+          - delete
+          - get
+          - list
+          - watch
+        - apiGroups:
+          - networking.k8s.io
+          resources:
+          - networkpolicies
+          verbs:
+          - create
+          - delete
+        - apiGroups:
+          - authentication.k8s.io
+          resources:
+          - tokenreviews
+          verbs:
+          - create
+        - apiGroups:
+          - authorization.k8s.io
+          resources:
+          - subjectaccessreviews
+          verbs:
+          - create
+        serviceAccountName: box-operator-controller-manager
+      deployments:
+      - label:
+          app.kubernetes.io/managed-by: kustomize
+          app.kubernetes.io/name: box-operator
+          control-plane: controller-manager
+        name: box-operator-controller-manager
+        spec:
+          replicas: 1
+          selector:
+            matchLabels:
+              app.kubernetes.io/name: box-operator
+              control-plane: controller-manager
+          strategy: {}
+          template:
+            metadata:
+              annotations:
+                kubectl.kubernetes.io/default-container: manager
+              labels:
+                app.kubernetes.io/name: box-operator
+                control-plane: controller-manager
+            spec:
+              containers:
+              - args:
+                - --metrics-bind-address=:8443
+                - --leader-elect
+                - --health-probe-bind-address=:8081
+                - --workload-mode=statefulset
+                - --apparmor-profile=Unconfined
+                command:
+                - /manager
+                env:
+                - name: BOX_RUNTIME_IMAGE
+                  value: ghcr.io/boxfleet/strands-box-runtime:0.1.6@sha256:78e4e340748c924092df6f103107e69b4b78adf9def671f29ebc99ae64116b8a
+                image: ghcr.io/boxfleet/strands-box-operator:0.1.6@sha256:a17eeac3a83c28e129f7bc96d6040b998159ca057c6507119ff8ac031bc813d2
+                livenessProbe:
+                  httpGet:
+                    path: /healthz
+                    port: 8081
+                  initialDelaySeconds: 15
+                  periodSeconds: 20
+                name: manager
+                ports:
+                - containerPort: 8081
+                  name: health
+                  protocol: TCP
+                readinessProbe:
+                  httpGet:
+                    path: /readyz
+                    port: 8081
+                  initialDelaySeconds: 5
+                  periodSeconds: 10
+                resources:
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+                  requests:
+                    cpu: 10m
+                    memory: 64Mi
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities:
+                    drop:
+                    - ALL
+                  readOnlyRootFilesystem: true
+              securityContext:
+                runAsNonRoot: true
+                seccompProfile:
+                  type: RuntimeDefault
+              serviceAccountName: box-operator-controller-manager
+              terminationGracePeriodSeconds: 10
+      - label:
+          app.kubernetes.io/component: gateway
+          app.kubernetes.io/name: box-operator
+        name: box-operator-gateway
+        spec:
+          replicas: 1
+          selector:
+            matchLabels:
+              app.kubernetes.io/component: gateway
+              app.kubernetes.io/name: box-operator
+          strategy: {}
+          template:
+            metadata:
+              labels:
+                app.kubernetes.io/component: gateway
+                app.kubernetes.io/name: box-operator
+            spec:
+              automountServiceAccountToken: false
+              containers:
+              - args:
+                - --listen=:8080
+                - --ca-file=/etc/box-gateway/ca/ca.crt
+                command:
+                - /gateway
+                image: ghcr.io/boxfleet/strands-box-operator:0.1.6@sha256:a17eeac3a83c28e129f7bc96d6040b998159ca057c6507119ff8ac031bc813d2
+                livenessProbe:
+                  httpGet:
+                    path: /healthz
+                    port: http
+                name: gateway
+                ports:
+                - containerPort: 8080
+                  name: http
+                  protocol: TCP
+                readinessProbe:
+                  httpGet:
+                    path: /healthz
+                    port: http
+                resources:
+                  limits:
+                    memory: 128Mi
+                  requests:
+                    cpu: 10m
+                    memory: 32Mi
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities:
+                    drop:
+                    - ALL
+                  readOnlyRootFilesystem: true
+                volumeMounts:
+                - mountPath: /etc/box-gateway/ca
+                  name: api-ca
+                  readOnly: true
+              securityContext:
+                runAsNonRoot: true
+                seccompProfile:
+                  type: RuntimeDefault
+              volumes:
+              - configMap:
+                  name: kube-root-ca.crt
+                name: api-ca
+      permissions:
+      - rules:
+        - apiGroups:
+          - ""
+          resources:
+          - configmaps
+          verbs:
+          - get
+          - list
+          - watch
+          - create
+          - update
+          - patch
+          - delete
+        - apiGroups:
+          - coordination.k8s.io
+          resources:
+          - leases
+          verbs:
+          - get
+          - list
+          - watch
+          - create
+          - update
+          - patch
+          - delete
+        - apiGroups:
+          - ""
+          resources:
+          - events
+          verbs:
+          - create
+          - patch
+        serviceAccountName: box-operator-controller-manager
+    strategy: deployment
+  installModes:
+  - supported: false
+    type: OwnNamespace
+  - supported: false
+    type: SingleNamespace
+  - supported: false
+    type: MultiNamespace
+  - supported: true
+    type: AllNamespaces
+  keywords:
+  - ai-agents
+  - sandbox
+  - policy
+  - security
+  - strands
+  links:
+  - name: Source code
+    url: https://github.com/boxfleet/strands-box-operator
+  - name: Architecture
+    url: https://github.com/boxfleet/strands-box-operator/blob/main/docs/architecture.md
+  - name: Strands Box
+    url: https://github.com/strands-agents/box
+  maintainers:
+  - email: 88611799+idanl21@users.noreply.github.com
+    name: Idan Levi
+  maturity: alpha
+  minKubeVersion: 1.33.0
+  provider:
+    name: Boxfleet
+    url: https://github.com/boxfleet
+  version: 0.1.6

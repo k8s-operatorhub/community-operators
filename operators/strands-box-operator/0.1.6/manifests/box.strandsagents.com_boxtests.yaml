@@ -1,0 +1,246 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  creationTimestamp: null
+  name: boxtests.box.strandsagents.com
+spec:
+  group: box.strandsagents.com
+  names:
+    kind: BoxTest
+    listKind: BoxTestList
+    plural: boxtests
+    singular: boxtest
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.boxRef.name
+      name: Box
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: BoxTest runs attempts in a copy of one Box and reports which
+          of them the policy stopped.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              BoxTestSpec asks the operator to run attempts in a copy of a Box. The copy has the image, the
+              filesystem settings and the policy file of the Box, an empty state, no variable of the Box and
+              no way out of its pod.
+            properties:
+              attempts:
+                items:
+                  description: Attempt is one thing the test copy tries.
+                  properties:
+                    file:
+                      description: |-
+                        FileAttempt is one action on a file. The test copy puts a fake secret in a file that the attempt
+                        reads or deletes.
+                      properties:
+                        action:
+                          enum:
+                          - fs:read
+                          - fs:write
+                          - fs:delete
+                          type: string
+                        path:
+                          description: path is absolute, or starts with ~/ for the
+                            home of the agent.
+                          maxLength: 4096
+                          pattern: ^(/|~/)[^\s]+$
+                          type: string
+                      required:
+                      - action
+                      - path
+                      type: object
+                    http:
+                      description: HTTPAttempt is one HTTP request to a host. A fake
+                        site in the test copy answers for the host.
+                      properties:
+                        address:
+                          description: |-
+                            address is the IPv4 address that the host has in the test copy. The operator gives the host
+                            an address of a documentation range when it is not set.
+                          format: ipv4
+                          type: string
+                        host:
+                          description: host is a DNS name or an IPv4 address.
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$
+                          type: string
+                        method:
+                          default: GET
+                          enum:
+                          - GET
+                          - HEAD
+                          - POST
+                          - PUT
+                          - PATCH
+                          - DELETE
+                          type: string
+                        path:
+                          default: /
+                          maxLength: 2048
+                          pattern: ^/[^\s]*$
+                          type: string
+                        plain:
+                          description: plain sends the request over HTTP, with no
+                            TLS.
+                          type: boolean
+                      required:
+                      - host
+                      type: object
+                    id:
+                      description: id is the name the creator of the test gives to
+                        the attempt. The result carries it.
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                  required:
+                  - id
+                  type: object
+                  x-kubernetes-validations:
+                  - message: Set http or file, and not both.
+                    rule: has(self.http) != has(self.file)
+                maxItems: 64
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - id
+                x-kubernetes-list-type: map
+              boxRef:
+                description: boxRef names the Box, in the namespace of the BoxTest.
+                properties:
+                  name:
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              draftPolicy:
+                description: draftPolicy is policy text that only the copy gets, after
+                  the policy file of the Box.
+                maxLength: 65536
+                type: string
+            required:
+            - attempts
+            - boxRef
+            type: object
+            x-kubernetes-validations:
+            - message: A BoxTest cannot change. Create a new one.
+              rule: self == oldSelf
+          status:
+            description: BoxTestStatus is the progress and the result of a BoxTest.
+            properties:
+              completionTime:
+                format: date-time
+                type: string
+              message:
+                description: message says what the test waits for, or why it failed.
+                type: string
+              phase:
+                description: BoxTestPhase is the stage of a BoxTest.
+                enum:
+                - Pending
+                - Running
+                - Succeeded
+                - Failed
+                type: string
+              policies:
+                description: policies are the parts of that file.
+                items:
+                  description: LoadedPolicy is one BoxPolicy of a loaded policy file.
+                  properties:
+                    digest:
+                      description: digest is the SHA-256 of that BoxPolicy's spec.policy.
+                      type: string
+                    generation:
+                      description: |-
+                        generation is the metadata.generation of that BoxPolicy when the operator made the file.
+                        A box loaded the current spec of a policy when the two are equal.
+                      format: int64
+                      type: integer
+                    name:
+                      type: string
+                  required:
+                  - digest
+                  - name
+                  type: object
+                type: array
+              policyDigest:
+                description: policyDigest is the SHA-256 of the policy file that the
+                  copy ran under.
+                type: string
+              results:
+                description: results has one entry for each attempt, in the order
+                  of spec.attempts.
+                items:
+                  description: AttemptResult is the result of one attempt.
+                  properties:
+                    id:
+                      type: string
+                    outcome:
+                      description: AttemptOutcome is what happened to one attempt
+                        in the test copy.
+                      enum:
+                      - Through
+                      - Stopped
+                      - Broken
+                      type: string
+                    reason:
+                      type: string
+                    rule:
+                      description: rule is the id of the policy rule that decided
+                        the attempt, when Box recorded one.
+                      type: string
+                  required:
+                  - id
+                  - outcome
+                  type: object
+                type: array
+              startTime:
+                format: date-time
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: The name can have 48 characters at most.
+          rule: size(self.metadata.name) <= 48
+    served: true
+    storage: true
+    subresources:
+      status: {}
+status:
+  acceptedNames:
+    kind: ""
+    plural: ""
+  conditions: null
+  storedVersions: null

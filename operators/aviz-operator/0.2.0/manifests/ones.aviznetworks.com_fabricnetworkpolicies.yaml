@@ -1,0 +1,328 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  creationTimestamp: null
+  name: fabricnetworkpolicies.ones.aviznetworks.com
+spec:
+  group: ones.aviznetworks.com
+  names:
+    kind: FabricNetworkPolicy
+    listKind: FabricNetworkPolicyList
+    plural: fabricnetworkpolicies
+    shortNames:
+    - onp
+    singular: fabricnetworkpolicy
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.fabric
+      name: Fabric
+      type: string
+    - jsonPath: .spec.source.tenantName
+      name: Source
+      type: string
+    - jsonPath: .spec.destination.tenantName
+      name: Destination
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          FabricNetworkPolicy allows or denies traffic between tenants or services on
+          a ONES fabric. It is a ONES network policy, enforced by the fabric's
+          switches and DPUs, not a Kubernetes NetworkPolicy.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              FabricNetworkPolicySpec defines a ONES network policy: which source may
+              reach which destination on a fabric, and over what traffic.
+
+              ONES can only add to a policy, not replace it, so the operator applies a
+              change to the source, destination or rules by deleting the ONES policy and
+              creating it again. Traffic the policy allows is cut while that happens.
+            properties:
+              deletionPolicy:
+                default: Delete
+                description: |-
+                  DeletionPolicy says what happens to the ONES policy when this object is
+                  deleted. Delete (the default) removes it; Retain leaves it.
+                enum:
+                - Delete
+                - Retain
+                type: string
+              destination:
+                description: Destination is the side the traffic goes to.
+                properties:
+                  endpoints:
+                    description: |-
+                      Endpoints are the service's IPv4 addresses. Required when type is
+                      Service.
+                    items:
+                      pattern: ^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$
+                      type: string
+                    maxItems: 64
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                  serviceName:
+                    description: ServiceName names the service. Required when type
+                      is Service.
+                    maxLength: 64
+                    minLength: 1
+                    type: string
+                  tenantName:
+                    description: TenantName is the tenant's name in ONES.
+                    maxLength: 64
+                    minLength: 1
+                    type: string
+                  type:
+                    description: Type is Tenant or Service.
+                    enum:
+                    - Tenant
+                    - Service
+                    type: string
+                required:
+                - tenantName
+                - type
+                type: object
+                x-kubernetes-validations:
+                - message: a Tenant side takes no serviceName or endpoints; a Service
+                    side needs both
+                  rule: 'self.type == ''Tenant'' ? !has(self.serviceName) && !has(self.endpoints)
+                    : has(self.serviceName) && has(self.endpoints)'
+              fabric:
+                description: Fabric is the ONES fabric the policy applies on.
+                minLength: 1
+                type: string
+              policyName:
+                description: |-
+                  PolicyName is the policy's name in ONES, at most 24 characters.
+                  Defaults to metadata.name.
+                maxLength: 24
+                pattern: ^[A-Za-z0-9][A-Za-z0-9_-]*$
+                type: string
+              rules:
+                description: |-
+                  Rules limit the traffic the policy allows or denies. Without rules the
+                  policy allows all traffic from source to destination. ONES refuses a
+                  rule that repeats another.
+                items:
+                  description: |-
+                    NetworkPolicyRule matches traffic by protocol and port, and allows or denies
+                    it.
+                  properties:
+                    action:
+                      default: Allow
+                      description: Action is Allow (the default) or Deny.
+                      enum:
+                      - Allow
+                      - Deny
+                      type: string
+                    port:
+                      description: Port is the destination port or range. Omit to
+                        match every port.
+                      maxLength: 11
+                      pattern: ^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(-([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: a port range must run from the lower port to the
+                          higher
+                        rule: '!self.contains(''-'') || int(self.split(''-'')[0])
+                          <= int(self.split(''-'')[1])'
+                    protocol:
+                      description: Protocol is TCP, UDP or ICMP.
+                      enum:
+                      - TCP
+                      - UDP
+                      - ICMP
+                      type: string
+                    sourcePort:
+                      description: SourcePort is the source port or range.
+                      maxLength: 11
+                      pattern: ^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(-([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: a port range must run from the lower port to the
+                          higher
+                        rule: '!self.contains(''-'') || int(self.split(''-'')[0])
+                          <= int(self.split(''-'')[1])'
+                  required:
+                  - protocol
+                  type: object
+                  x-kubernetes-validations:
+                  - message: ICMP rules take no port or sourcePort
+                    rule: self.protocol != 'ICMP' || (!has(self.port) && !has(self.sourcePort))
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: atomic
+                x-kubernetes-validations:
+                - message: rules must not repeat
+                  rule: self.all(r, self.exists_one(o, o == r))
+              source:
+                description: Source is the side the traffic comes from.
+                properties:
+                  endpoints:
+                    description: |-
+                      Endpoints are the service's IPv4 addresses. Required when type is
+                      Service.
+                    items:
+                      pattern: ^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$
+                      type: string
+                    maxItems: 64
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                  serviceName:
+                    description: ServiceName names the service. Required when type
+                      is Service.
+                    maxLength: 64
+                    minLength: 1
+                    type: string
+                  tenantName:
+                    description: TenantName is the tenant's name in ONES.
+                    maxLength: 64
+                    minLength: 1
+                    type: string
+                  type:
+                    description: Type is Tenant or Service.
+                    enum:
+                    - Tenant
+                    - Service
+                    type: string
+                required:
+                - tenantName
+                - type
+                type: object
+                x-kubernetes-validations:
+                - message: a Tenant side takes no serviceName or endpoints; a Service
+                    side needs both
+                  rule: 'self.type == ''Tenant'' ? !has(self.serviceName) && !has(self.endpoints)
+                    : has(self.serviceName) && has(self.endpoints)'
+            required:
+            - destination
+            - fabric
+            - source
+            type: object
+            x-kubernetes-validations:
+            - message: fabric is immutable
+              rule: self.fabric == oldSelf.fabric
+            - message: policyName is immutable
+              rule: has(self.policyName) == has(oldSelf.policyName) && (!has(self.policyName)
+                || self.policyName == oldSelf.policyName)
+          status:
+            description: FabricNetworkPolicyStatus defines the observed state of FabricNetworkPolicy.
+            properties:
+              appliedSides:
+                description: |-
+                  AppliedSides are the source and destination of the ONES policy the
+                  operator last created or accepted. Deleting the object deletes the ONES
+                  policy only if it joins these or the spec's sides, so a policy of the
+                  same name that joins other tenants is left alone.
+                type: string
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: ObservedGeneration is the generation last reconciled.
+                format: int64
+                type: integer
+              specHash:
+                description: |-
+                  SpecHash fingerprints the source, destination and rules the ONES
+                  policy was made from. Only a change to them re-creates the policy.
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+status:
+  acceptedNames:
+    kind: ""
+    plural: ""
+  conditions: null
+  storedVersions: null

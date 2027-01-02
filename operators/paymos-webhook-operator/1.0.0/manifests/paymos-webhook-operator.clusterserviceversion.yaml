@@ -1,0 +1,283 @@
+apiVersion: operators.coreos.com/v1alpha1
+kind: ClusterServiceVersion
+metadata:
+  name: paymos-webhook-operator.v1.0.0
+  namespace: placeholder
+  annotations:
+    alm-examples: |-
+      [
+        {
+          "apiVersion": "payments.paymos.io/v1alpha1",
+          "kind": "PaymosWebhookEndpoint",
+          "metadata": {
+            "name": "paymos-webhook-default"
+          },
+          "spec": {
+            "secretRef": {
+              "name": "paymos-webhook-secret",
+              "secretKey": "webhook-secret",
+              "previousSecretKey": "previous-webhook-secret"
+            },
+            "maxAgeSeconds": 300,
+            "maxFutureSkewSeconds": 300,
+            "maxBodyBytes": 1048576,
+            "verifyEndpointEnabled": true,
+            "allowedEventTypes": [
+              "invoice.paid",
+              "invoice.paid_over",
+              "invoice.expired",
+              "withdrawal.completed",
+              "payment_channel.deposit.confirmed"
+            ]
+          }
+        }
+      ]
+    capabilities: Basic Install
+    categories: Integration & Delivery
+    containerImage: quay.io/paymoslabs/paymos-webhook-operator:1.0.0
+    createdAt: "2026-04-01T00:00:00Z"
+    description: Kubernetes Operator for fail-closed Paymos X-Webhook-Signature HMAC-SHA256 verification and zero-downtime secret rotation.
+    repository: https://github.com/Paymos-labs/operatorhub-paymos
+    support: Paymos Labs
+spec:
+  apiservicedefinitions: {}
+  customresourcedefinitions:
+    owned:
+      - name: paymoswebhookendpoints.payments.paymos.io
+        version: v1alpha1
+        kind: PaymosWebhookEndpoint
+        displayName: Paymos Webhook Endpoint
+        description: Configures fail-closed Paymos X-Webhook-Signature verification and dual-secret rotation backed by a same-namespace Kubernetes Secret.
+        specDescriptors:
+          - description: Reference to the same-namespace Kubernetes Secret storing webhook-secret and optional previous-webhook-secret.
+            displayName: Secret Reference
+            path: secretRef
+          - description: Maximum accepted webhook timestamp age in seconds (0 to 86400, default 300).
+            displayName: Max Age Seconds
+            path: maxAgeSeconds
+          - description: Maximum accepted future timestamp skew in seconds (0 to 86400, default 300).
+            displayName: Max Future Skew Seconds
+            path: maxFutureSkewSeconds
+          - description: Maximum raw webhook payload size in bytes (1 to 1048576, default 1048576).
+            displayName: Max Body Bytes
+            path: maxBodyBytes
+          - description: Optional allowlist of Paymos canonical webhook event types.
+            displayName: Allowed Event Types
+            path: allowedEventTypes
+          - description: Enables the operator HTTP verification sidecar (POST /verify) for this endpoint.
+            displayName: Verify Endpoint Enabled
+            path: verifyEndpointEnabled
+        statusDescriptors:
+          - description: True when the referenced Secret has been validated and the endpoint is active.
+            displayName: Ready
+            path: ready
+          - description: True when a valid rotating previous-webhook-secret is active alongside the primary secret.
+            displayName: Has Previous Secret
+            path: hasPreviousSecret
+          - description: Standard Kubernetes reconciliation conditions without secret values.
+            displayName: Conditions
+            path: conditions
+            x-descriptors:
+              - urn:alm:descriptor:io.kubernetes.conditions
+  description: |-
+    # Paymos Webhook Operator
+
+    The **Paymos Webhook Operator** manages `PaymosWebhookEndpoint` (`payments.paymos.io/v1alpha1`) custom resources on Kubernetes, validating webhook signing secrets stored in same-namespace Kubernetes Secrets and exposing a fail-closed constant-time `X-Webhook-Signature` verification endpoint (`POST /verify`) with Prometheus metrics and Kubernetes health probes.
+
+    ## About Paymos
+
+    [Paymos](https://paymos.io) is a custodial crypto payment processor with unified double-entry merchant balances per asset. Paymos accepts **4 stablecoins** (`USDT`, `USDC`, `USD1`, `DAI`; 2 invoice decimal places) and **gold-backed `XAUT`** (6 invoice decimal places) across **13 mainnet deposit networks** (`TRC20`, `ERC20`, `BEP20`, `POLYGON`, `ARBITRUM`, `OPTIMISM`, `BASE`, `TON`, `AVAX`, `SOL`, `NEAR`, `SUI`, `PLASMA`) and **11 withdrawal networks** (`NEAR` and `SUI` are deposit-only), with invoicing in **45 ISO 4217 fiat currencies** or crypto.
+
+    ## Features
+
+    - **Zero-external-dependency Go static binary:** Built strictly from the Go 1.23 standard library (`CGO_ENABLED=0`) on `distroless/static-debian12:nonroot` (UID `65532`).
+    - **Fail-closed constant-time HMAC-SHA256 verification:** Verifies `X-Webhook-Signature` (`t={unix},v1={64-lower-hex}`) over `{t}.{raw_utf8_body}` using `hmac.Equal` across all `(secret, v1)` pairs with no early exit.
+    - **Zero-downtime secret rotation:** Validates both `webhook-secret` and optional `previous-webhook-secret` keys from a same-namespace Kubernetes Secret.
+    - **Strict wire hygiene:** Rejects `now <= 0`, `t <= 0`, leading-zero timestamps, uppercase hex digests, CRLF/control bytes, `>16` `v1=` signatures, `>4096`-byte headers, and payloads over `1 MiB`.
+    - **RFC 9457 Problem Details:** Returns `application/problem+json; charset=utf-8` with `X-Content-Type-Options: nosniff` and `Cache-Control: no-store` on all verification errors without leaking internal error strings or secrets.
+    - **Observability built in:** Exposes `/healthz` and `/readyz` on `:8081` and Prometheus metrics on `:8080/metrics` (`paymos_webhook_operator_reconciles_total`, `paymos_webhook_operator_webhooks_verified_total`, `paymos_webhook_operator_webhooks_rejected_total`).
+
+    ## Quick Start
+
+    1. Create a Kubernetes Secret containing your Paymos webhook signing secret in your target namespace:
+
+       ```yaml
+       apiVersion: v1
+       kind: Secret
+       metadata:
+         name: paymos-webhook-secret
+       type: Opaque
+       stringData:
+         webhook-secret: "whsec_replace_with_dashboard_secret"
+       ```
+
+    2. Create a `PaymosWebhookEndpoint` resource referencing that Secret:
+
+       ```yaml
+       apiVersion: payments.paymos.io/v1alpha1
+       kind: PaymosWebhookEndpoint
+       metadata:
+         name: paymos-webhook-default
+       spec:
+         secretRef:
+           name: paymos-webhook-secret
+         maxAgeSeconds: 300
+         maxFutureSkewSeconds: 300
+         maxBodyBytes: 1048576
+       ```
+
+    3. Inspect `.status.conditions` (`kubectl get paymoswebhookendpoints`) and verify signed deliveries against `POST /verify/{namespace}/{name}` on port `8082`.
+
+    ## Documentation
+
+    - [Paymos Overview](https://paymos.io/docs/overview)
+    - [Webhook Signature Verification](https://paymos.io/docs/webhooks/verify)
+    - [Webhook Events Reference](https://paymos.io/docs/webhooks)
+    - [Supported Currencies & Networks](https://paymos.io/docs/supported-currencies)
+    - [Sandbox Testing](https://paymos.io/docs/testing)
+    - [Error Codes (RFC 9457)](https://paymos.io/docs/errors/codes)
+  displayName: Paymos Webhook Operator
+  icon:
+    - base64data: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiAgIHZpZXdCb3g9IjE5OC41IDMgODM4IDgzOCIgd2lkdGg9IjUxMiIgaGVpZ2h0PSI1MTIiPjxwYXRoIGZpbGw9IiNGNjc2MTciIGQ9Ik01NjguMDA3IDIxMC41NzRDNTc3LjMyNiAyMDkuNzQ5IDU5NC40NTYgMjEwLjMwNSA2MDQuNTI5IDIxMC4zMkw2NzMuMDYyIDIxMC4zNjNMNzcyLjA0NCAyMTAuMzU1Qzc5Ny44MTcgMjEwLjM1NiA4MzAuNzI3IDIwOC40OTkgODU1LjE1MSAyMTQuNTIyQzg5NS41MTYgMjI0LjQ3NyA5MjkuNDIxIDI0OC4yMDYgOTUwLjgwMiAyODQuMTc5Qzk3MC44MzMgMzE4LjE1MyA5NzYuNjMyIDM1OC42NjcgOTY2LjkzNyAzOTYuODk5Qzk2MC4zMjcgNDIyLjk3NyA5NDYuNzEyIDQ0Ni43NDkgOTI3LjU2NiA0NjUuNjQ0QzkwMy4zMTggNDg5LjQ4OCA4NzMuNDkzIDUwNC41MzEgODM5LjQ2NiA1MDcuODg0QzgyOC4xODcgNTA4Ljk5NSA4MTIuMDI3IDUwOC41MzIgODAwLjI3NyA1MDguNTQ5TDczNi41MzYgNTA4LjcxQzcyOC40OTggNTA4Ljc1MiA2OTMuNzk0IDUwOC4wNTEgNjg5LjAxNyA1MDkuOTMxQzY3Ni44NTYgNTE0LjcxOSA2NTEuNDg3IDUzMC45MjQgNjM5LjUwMyA1MzguMTY2QzYxMS45MDUgNTU1LjA0NCA1ODQuMTcgNTcxLjY5NCA1NTYuMjk4IDU4OC4xMTZDNTQ1LjE5MiA1OTQuODA1IDUxNy4wNDcgNjEyLjk2OCA1MDYuMDMxIDYxNS44MjJDNTEyLjA1NCA2MDYuMTg5IDUyNC44MDcgNTk0LjQ5NiA1MzMuMTE0IDU4NS45NzJMNTc3LjYwMiA1NDAuMjM1TDY0OS4wNTMgNDY3LjAyNEM2NTkuMDAzIDQ1Ni44NTMgNjc2Ljg1NCA0MzcuNTkyIDY4Ny4yODUgNDI4LjYxM0M3MjYuNTU1IDQyNy43MzUgNzY2LjEwNSA0MjguODA2IDgwNS40MDMgNDI4LjMyNkM4MTYuNTgxIDQyOC4xOSA4MjguMzg4IDQyOC43ODMgODM5LjM3MyA0MjYuNTgzQzg1MC41OTUgNDI0LjM2NyA4NjEuMTIzIDQxOS40OTggODcwLjA3OSA0MTIuMzgyQzg4NC41MjcgNDAwLjc2OCA4OTEuNTU2IDM4NC44MiA4OTMuODYxIDM2Ni43NjJDODk4LjUxMyAzMzAuMzIzIDg3NC4zMzUgMjk3LjAyIDgzOC42MTggMjg5LjEzQzgyMS45NjcgMjg1LjQ1MSA4MDEuMTE3IDI4Ny4wNjEgNzgzLjUzMyAyODcuMTI0TDY4Mi41MzkgMjg3LjIzQzY2OC43MjQgMjg3LjI1MyA2NDIuOTE2IDI4OC4xNjMgNjMwLjQ4OSAyODYuOTMxQzYyNi4yNjEgMjgzLjgyNCA2MTguMiAyNzMuNDk4IDYxNC40MjMgMjY4LjkzM0w1ODkuMTc0IDIzOC4yMjhDNTgyLjM4IDIzMC4wMDkgNTc0Ljk4IDIyMS41NTQgNTY4LjQwNyAyMTMuMTEzQzU2Ny40NDcgMjExLjg3OSA1NjcuNzA3IDIxMS44MDkgNTY4LjAwNyAyMTAuNTc0WiIvPjxwYXRoIGZpbGw9IiNGOUExNTIiIGQ9Ik01NzUuMDA1IDIxNC41MDNMNzUzLjQ5NCAyMTQuMzk5TDc5OC4xNzQgMjE0LjM1MUM4MDguODAyIDIxNC4zMDggODIxLjM0NCAyMTQuMDIyIDgzMS44MDggMjE0LjkxNkM4NzEuNzcgMjE4LjQyNiA5MDguNzIxIDIzNy42MDYgOTM0LjU5NCAyNjguMjcxQzkzNi4yNDEgMjcwLjIyOCA5NDMuMjM2IDI3OS4wNTUgOTQzLjA5MSAyODAuNzQzQzk0Mi42MzkgMjgwLjE5OCA5MzkuMjQ5IDI3NS45ODcgOTM5LjI1NyAyNzUuOTkxQzkzNC41NyAyNzMuNzkxIDkyMy40NDkgMjYwLjQ0IDkxOS43MDUgMjU5LjA3M0M5MDUuMjkyIDI1NC4yNjQgODg3LjE5OSAyNTIuOTk3IDg3MS44ODUgMjUyLjQ5NUM4NjAuMzM0IDI1Mi4xMTcgODU1LjkxMyAyNTQuNDQ4IDg0My40OTUgMjUxLjgxNEM4MzUuOTIyIDI1MC4yMDggODE0Ljk4NSAyNTMuMDU2IDgwNy41MSAyNTUuMDhDODAyLjA1OCAyNTQuNzQyIDc5NS45NDggMjU3LjU5MiA3OTEuMTU3IDI1Ny4zODNDNzc2LjY4OCAyNTYuNzUxIDc2Mi4yODIgMjU2LjEyOSA3NDcuNzgzIDI1Ni4zNzVDNzQxLjA2OCAyNTYuNDg4IDczNC40NzcgMjU4Ljc0NiA3MjcuNzM4IDI1OC43MzNMNzI3LjAyMSAyNTguNzI1TDcyNi45NzYgMjU5LjA1M0w3NzguNjgyIDI1OS4wMTVDODA0LjA2NiAyNTguOTk3IDgyOS40NSAyNTYuODk1IDg1Mi45NzcgMjY3Ljg0MUM4NTYuNDM0IDI2OS40NSA4NzEuODk0IDI3Ny4xNjkgODczLjA4OCAyNzkuNjE4Qzg3My4yNTggMjc5LjY0OCA4NTcuNTY1IDI3MC44MzQgODU1LjcwMyAyNjkuODk5QzgzMC4yODYgMjU3LjE1MyA4MDMuMTI3IDI1OS41OTggNzc1LjI4IDI1OS41OTdMNzAwLjE2NSAyNTkuNjU1QzY4Ni4zNiAyNTkuNjg5IDY3MS44MDQgMjU5Ljk2NiA2NTcuNzQ1IDI1OS41ODVDNjM0LjE5MiAyNTguOTQ3IDYwNy41MTEgMjQ3LjEwOSA1ODkuNjg5IDIzMS45OEM1ODYuOTY5IDIyOS42NzEgNTc4LjcxNyAyMTguNTUgNTc1LjAwNSAyMTQuNTAzWiIvPjxwYXRoIGZpbGw9IiMxNzIxMkYiIGQ9Ik00ODkuMjAzIDMxMi43NTlDNTY3LjA2MyAzMTEuNzk5IDY0Ni4zOTQgMzEyLjU3NiA3MjQuMzggMzEyLjYzOUw3OTMuMzU2IDMxMi43MTJDODAzLjY1OSAzMTIuNzI2IDgyMy4zNTcgMzEyLjIyMyA4MzIuNjQ2IDMxMy43MTFDODQyLjEzMiAzMTUuMzIxIDg1MC44OTIgMzE5LjgxOCA4NTcuNzMgMzI2LjU4OUM4NjYuNjE0IDMzNS4yMzMgODcxLjU1MyAzNDcuMTUyIDg3MS4zODYgMzU5LjU0OUM4NzEuMzA3IDM3Mi4xNTUgODY2LjUyMSAzODEuOTM0IDg1Ny42NjIgMzkwLjYzQzg0My4wMDYgNDAzLjEwMiA4MzEuOTk3IDQwMy4yOCA4MTMuNTUgNDAzLjI3OEM4MDUuNzM2IDQwMy4yNzggNzk3LjYzMSA0MDMuMzczIDc4OS43OTYgNDAzLjQwM0w3MDcuNDc3IDQwMy42MTJDNjc1Ljk1NiA0MDQuMDU5IDY0NC40MzIgNDA0LjMzOSA2MTIuOTA4IDQwNC40NTJDNjAwLjcwMiA0MDQuNTI4IDU3OS40OTkgNDA1LjI4OSA1NjcuNzc3IDQwNC4zNjVDNTYyLjA2NCA0MDAuMTM0IDU0NC4xNjMgMzc4LjIzNCA1MzguMjk2IDM3MS4zOTZDNTI4LjAyNSAzNTkuNDMyIDUxNy44MjIgMzQ3LjQwOSA1MDcuNjg2IDMzNS4zM0M1MDEuODMgMzI4LjM5NiA0OTQuMjcyIDMxOS45NDUgNDg5LjIwMyAzMTIuNzU5WiIvPjxkZWZzPjxsaW5lYXJHcmFkaWVudCBpZD0iZ3JhZGllbnRfMCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiIHgxPSI2ODIuNTc4MTkiIHkxPSIzNTYuNjMwMDciIHgyPSI2ODIuNDMyOTgiIHkyPSIzMTYuODkzNzEiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzNFNDY1NyIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzVCNjQ3MiIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxwYXRoIGZpbGw9InVybCgjZ3JhZGllbnRfMCkiIGQ9Ik01NjkuMzgzIDMxNi42NDdMNzQ3LjA2NiAzMTYuNjc3TDc5OC4xMDQgMzE2LjgyNkM4MzIuNjM0IDMxNi45MDQgODU5LjYzOCAzMTQuNDM4IDg2Ny40MzggMzU3LjI3NEM4NDYuOTYyIDM1OC4zOTcgODIwLjA0NiAzNTcuNjM4IDc5OS4xOTUgMzU3LjYyOEw1MzIuMjQyIDM1Ny43MThDNTIxLjUyIDM0Ni4yMjMgNTA4LjE2MiAzMjkuMjgxIDQ5Ny43OTcgMzE2Ljk1MUw1NjkuMzgzIDMxNi42NDdaIi8+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJncmFkaWVudF8xIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSIgeDE9IjU2Ni40MDc3OCIgeTE9IjU0Ni43MTIxNiIgeDI9IjQ4NC4wODUyNCIgeTI9IjQzOS4xODg5NiI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjMEYxODI2Ii8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjNEQ1NDYyIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHBhdGggZmlsbD0idXJsKCNncmFkaWVudF8xKSIgZD0iTTQ5NS43OCA0MjguMDAzQzUwMi42MDcgNDI3LjY2NyA1MTAuMjc1IDQyNy43MDcgNTE3LjEyNSA0MjcuODAxQzU2NS4wODMgNDI4LjQ1MyA2MTMuNDg5IDQyNi44NTIgNjYxLjM5NSA0MjcuODAxQzY1OS4xNTIgNDMwLjg1NyA2NTIuOTY1IDQzNi44MDIgNjUwLjEwOCA0MzkuNjczTDYyNS42MjcgNDYzLjk0Nkw1MzQuMDM4IDU1NS4zNDZMNDg1IDYwNC40MDRDNDc5LjA0NCA2MTAuMzQ5IDQ1Ni41MTggNjMzLjc4NSA0NTAuNzU2IDYzNi42NjZMNDQ5LjkwNiA2MzYuMzM0QzQ0OC43NCA2MzAuNjg4IDQ1NC40NjggNjA5LjA3IDQ1Ni4wOTEgNjAyLjAyTDQ2NC45NzYgNTYyLjYzOEw0OTUuNzggNDI4LjAwM1oiLz48cGF0aCBmaWxsPSIjNEE1MzYyIiBkPSJNNDk4Ljc3OSA0MzEuODQyTDYzMi45MzcgNDMxLjY3OEM2MjQuNzM1IDQzOS42NDcgNjA2LjgwNiA0NTUuMDQ5IDU5Ny41MjIgNDYyLjI4NkM1OTcuMzQ3IDQ2Mi40OSA1OTYuNTQyIDQ2My4wMjQgNTk2LjI4NiA0NjMuMjA2QzU5Ny4xMzQgNDYwLjY1MyA2MDMuMTY3IDQ1OC4wNTUgNjAzLjI3OCA0NTUuNDQzQzYwMS4xODQgNDU0LjQzNCA1OTYuNjA2IDQ1NC4zMzIgNTk0LjMwNyA0NTQuNTY0QzU3Mi42OTYgNDU2Ljc0NyA1NTEuNDAxIDQ1Ny41NzkgNTI5LjcyNiA0NTguMjAyQzUxOC40MjggNDU4LjUyNyA1MDUuODU5IDQ2MS41OTUgNDk0LjQgNDYwLjgxOEM0OTIuMjMzIDQ1Ny44NDIgNDk4Ljk1MiA0MzcuODQgNDk4Ljc3OSA0MzEuODQyWiIvPjxwYXRoIGZpbGw9IiNFRjVFMEIiIGQ9Ik00MTAuMzU2IDIxMC41MjRDNDIwLjg2NiAyMTAuMTM4IDUzNy42MzkgMjA5LjEwNCA1NDAuOTQ1IDIxMi4zNEM1NDguMDY1IDIxOS4zMDkgNjAwLjA4IDI3OS40MzUgNjAxLjUwMSAyODQuMzZMNjAwLjk0OSAyODUuMjAzTDU5OC41NTggMjg1LjM4NUM1NTcuMDQxIDI4Ni41MjcgNTEyLjU2MiAyODcuMjg1IDQ3MC45NjEgMjg3LjQ5MkM0NjkuMTA0IDI4Ni4yOTYgNDY3LjE3NCAyODQuOTAxIDQ2NS43ODYgMjgzLjE2NUM0NDcuNTMgMjYwLjMzMyA0MjguODg0IDIzNy44MiA0MTAuNDEgMjE1LjE2NkM0MDkuNDE5IDIxMy45NTEgNDA4LjgzNSAyMTIuODg4IDQwOC45MjMgMjExLjMzMkw0MTAuMzU2IDIxMC41MjRaIi8+PHBhdGggZmlsbD0iI0Y2NzYxNyIgZD0iTTQ4OC45MjMgMjEzLjY1N0M0OTUuNjc1IDIxMi4zNzMgNTA3LjYxMyAyMTMuOTIxIDUxNS4zMTIgMjE0LjEzN0M1MjEuNDIgMjE5LjYgNTI5LjM5MyAyMjkuODM2IDUzNS4xMzIgMjM2LjEyN0M1NDcuOTM3IDI1MC4xNjUgNTYxLjYzMSAyNjguMTYgNTc0LjY4MiAyODEuNDAyTDUwMS4wNTkgMjgyLjcwMkM0OTIuNTM2IDI4Mi43NzEgNDc5LjI0IDI4My42MjYgNDcxLjQwOCAyODIuNzQ1QzQ2Ny4yMjUgMjc4Ljc5MSA0NTcuMDg0IDI2NS42NjggNDUzLjAyMiAyNjAuNjY4TDQxNS42MjMgMjE0LjY4N0M0MjYuNDgzIDIxNC44NTcgNDM3LjA4NCAyMTMuODk0IDQ0Ny44NTggMjEzLjc3NkM0NjEuNTM3IDIxMy42MjUgNDc1LjIxOCAyMTMuOCA0ODguOTIzIDIxMy42NTdaIi8+PHBhdGggZmlsbD0iI0Y2NzYxNyIgZD0iTTM3Mi44MDMgMzM5LjAxM0w0MjguNDUxIDMzOC43NUM0MzcuNTU2IDMzOC43MTMgNDU4LjI4NiAzMzcuMjMgNDY1LjQ2NSAzNDEuNTA2QzQ2OS40ODIgMzQ2LjY4OCA0NjcuODcyIDM2MS4xNTEgNDY3LjkzOCAzNjguMDUzQzQ2OC4wMDYgMzc1LjIxNyA0NjkuNzE5IDM4OC4wNjEgNDY1LjgzNCAzOTMuOTE3QzQ2MS45ODQgMzk2LjY5MSA0NTQuMjcxIDM5Ny4wNzIgNDQ5LjYzNyAzOTYuODg0QzQzMCAzOTYuMDg5IDQwOC40MTggMzk3Ljk1IDM4OC45NDkgMzk2LjcxM0wzODguMzMxIDM5NS40MTJMMzg2LjYxOSAzOTUuMzczTDM4NS45MjUgMzk0LjUwOEMzODUuMzc2IDM5MS41IDM4NS4wODQgMzgzLjA2MyAzODUuNjk1IDM4MC4xNDdMMzg2LjkyMiAzNzkuNDk2TDM4NC4wNjQgMzc4LjUzNkw0MDYuOTk1IDM3OC42MTNMNDA2Ljk3OSAzNTguMzI5QzM5Ny4wNjEgMzU4LjE0MSAzODYuOTM5IDM1OC40OTUgMzc3LjA1NiAzNTcuOTI0TDM4NC4yMTcgMzU3LjA4NEwzODQuMjA0IDM0MC41NDJDMzgwLjQxMiAzMzkuOTY5IDM3Ni42MTEgMzM5LjQ1OSAzNzIuODAzIDMzOS4wMTNaIi8+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJncmFkaWVudF8yIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSIgeDE9IjM2NS4zNDQ3MyIgeTE9IjMyMy4xNDc3NCIgeDI9IjM2My42MzU2OCIgeTI9IjI2MC44MDQ5Ij48c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNGOTYzMDUiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNGQzkyMjYiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cGF0aCBmaWxsPSJ1cmwoI2dyYWRpZW50XzIpIiBkPSJNMzQ4LjA3NiAyNjAuNTcxQzM2MS4yNjUgMjYwLjQwNyAzNzUuMzggMjYwLjE4NiAzODguNTcyIDI2MC44MDFDMzkzLjM3MSAyNjEuMDI0IDM5NS44NyAyNjMuMjQgMzk4LjM5NyAyNjcuMDk0QzM5OS4yIDI3NC42MjIgNDAwLjg4NiAzMTYuMjMzIDM5Ni42MzcgMzIxLjAwNUMzOTMuMjMyIDMyNC44MyAzODcuNjAxIDMyNC4zMTMgMzgyLjk2NiAzMjQuMzM3QzM3OC4zOTUgMzI0LjM0NyAzMzYuMjA5IDMyNS41MzYgMzM0LjM0OSAzMjIuMjk1QzMyOC4zNTcgMzExLjg1NCAzMjguOTI4IDI3NC43OCAzMzMuMzI2IDI2My4wNTdDMzM0LjM1NCAyNjAuMzE2IDM0NS4xNzEgMjYwLjU5IDM0OC4wNzYgMjYwLjU3MVoiLz48cGF0aCBmaWxsPSIjRjY3NjE3IiBkPSJNMzM5LjA5NSA0MDYuNjQ4QzM0Ny45MiA0MDYuNjE5IDM5MS41NzEgNDA0Ljg1MyAzOTUuOTA1IDQwOC43ODJDMzk4LjY4NSA0MTEuMzAzIDM5OC42MzcgNDE3LjA0OCAzOTguNTY4IDQyMC40ODVDMzk4LjQ2OCA0MjUuMzY4IDM5OS42NDkgNDQyLjU5MiAzOTYuODA3IDQ0NS43OUMzOTIuODQzIDQ1MC4yNSAzNTMuODI2IDQ0OC40NjcgMzQ1Ljk0NyA0NDguMjQ5QzM0NS4yNzYgNDQ4LjIzMSAzNDUuNTI1IDQ0OC4yNTEgMzQ0Ljg1OCA0NDguMTE2TDM0NC4zOTkgNDQ3LjA1OUMzMzkuOTEyIDQ0NS4zNTUgMzQzLjMwOCA0MzkuOTU2IDM0MS42NTEgNDM1LjU2MUwzNDIuNjM4IDQzNS4wMDNMMzQyLjA4NSA0MzMuOTc4TDM1My45OTQgNDMzLjg5MkwzNTMuOTY4IDQxOS41NzhDMzUwLjg1IDQxOS42NjYgMzQ3LjIxNyA0MTkuNDcgMzQ0LjA1OSA0MTkuMzc4QzM0My4wNTMgNDE4LjQzMiAzNDAuNzQ2IDQxOC4wNzQgMzM5LjM2IDQxNy43NTVDMzM4LjE2NSA0MTUuODM4IDMzNy45ODQgNDEwLjQ1MSAzMzcuNzQzIDQwNy45MDVDMzM5LjMyNSA0MDcuODc1IDM0Mi4wNDkgNDA3Ljk3IDM0My40MzEgNDA3LjQ3TDMzOS4wOTUgNDA2LjY0OFoiLz48cGF0aCBmaWxsPSIjRkREOEJCIiBkPSJNMjkwLjU1NiAzOTYuMTA2QzI5MC41MjEgMzkyLjEzMyAyOTAuMTIzIDM4Mi44ODEgMjkxLjQ2NyAzNzkuNTg1QzI5NS42MTYgMzc3Ljc5NSAzMjEuMDA4IDM3OC40NTMgMzI3LjI4MyAzNzguNDcxTDM1Ny4yMzUgMzc4LjQ4M0wzODQuMDY0IDM3OC41MzZMMzg2LjkyMiAzNzkuNDk2TDM4NS42OTUgMzgwLjE0N0MzODUuMDg0IDM4My4wNjMgMzg1LjM3NiAzOTEuNSAzODUuOTI1IDM5NC41MDhMMzg2LjYxOSAzOTUuMzczTDM4OC4zMzEgMzk1LjQxMkwzODguOTQ5IDM5Ni43MTNDMzY5LjQ5IDM5Ni43NzQgMzUwLjAzIDM5Ni43MzMgMzMwLjU3MSAzOTYuNTg5QzMyNS4zMjEgMzk2LjYwNiAzMjAuNjA5IDM5Ni42MDggMzE1LjM2NiAzOTYuMzAxQzMwOC45NzggMzk2Ljc5MSAyOTYuOTMzIDM5Ni4zODYgMjkwLjU1NiAzOTYuMTA2WiIvPjxwYXRoIGZpbGw9IiNGREYyRTciIGQ9Ik0yOTAuNTU2IDM5Ni4xMDZDMjkwLjUyMSAzOTIuMTMzIDI5MC4xMjMgMzgyLjg4MSAyOTEuNDY3IDM3OS41ODVDMjk1LjYxNiAzNzcuNzk1IDMyMS4wMDggMzc4LjQ1MyAzMjcuMjgzIDM3OC40NzFDMzI4LjAzMyAzODAuNzk2IDMyNS41MyAzOTAuMDE0IDMyNS43MjcgMzk1Ljg4OEMzMjIuNjQzIDM5NS45MzUgMzE4LjMxMiAzOTUuODY3IDMxNS4zNjYgMzk2LjMwMUMzMDguOTc4IDM5Ni43OTEgMjk2LjkzMyAzOTYuMzg2IDI5MC41NTYgMzk2LjEwNloiLz48cGF0aCBmaWxsPSIjRjlBMTUyIiBkPSJNMzU3LjIzNSAzNzguNDgzTDM4NC4wNjQgMzc4LjUzNkwzODYuOTIyIDM3OS40OTZMMzg1LjY5NSAzODAuMTQ3QzM4NS4wODQgMzgzLjA2MyAzODUuMzc2IDM5MS41IDM4NS45MjUgMzk0LjUwOEwzODYuNjE5IDM5NS4zNzNMMzg4LjMzMSAzOTUuNDEyTDM4OC45NDkgMzk2LjcxM0MzNjkuNDkgMzk2Ljc3NCAzNTAuMDMgMzk2LjczMyAzMzAuNTcxIDM5Ni41ODlDMzMzLjY3MyAzOTYuMDQ0IDM1NC42MjggMzk1Ljk4OSAzNTkuMTE4IDM5NS44NThDMzU5LjEzMiAzOTAuNDgzIDM2MC41MjUgMzg1LjExNSAzNTkuOTU3IDM4MC4xNDZDMzU5Ljg1OSAzNzkuMjg2IDM1OC4zNTUgMzc4Ljk2IDM1Ny4yMzUgMzc4LjQ4M1oiLz48cGF0aCBmaWxsPSIjRjlBMTUyIiBkPSJNMzM0LjI2OSAzMzkuNDY0QzMzOS40MDQgMzM4LjU0MiAzNjYuNjU1IDMzOC45NCAzNzIuODAzIDMzOS4wMTNDMzc2LjYxMSAzMzkuNDU5IDM4MC40MTIgMzM5Ljk2OSAzODQuMjA0IDM0MC41NDJMMzg0LjIxNyAzNTcuMDg0TDM3Ny4wNTYgMzU3LjkyNEMzNjkuMDAxIDM1OC42MTMgMzQxLjg2NiAzNTguMDkxIDMzMy4yMTUgMzU3Ljc3MkwzMzIuODkyIDM1Ni43NDVDMzMwLjg1OSAzNTUuODc0IDMyOC4wMzggMzU2LjIxNCAzMjUuNzEzIDM1Ni4yNzNDMzI1Ljc1NCAzNTIuNjgyIDMyNC43NDEgMzQ0Ljc4NiAzMjYuNTQyIDM0MS45MjFDMzI3LjgwMiAzMzkuOTE2IDMzMS44ODQgMzM5Ljk2OCAzMzQuMjY5IDMzOS40NjRaIi8+PHBhdGggZmlsbD0iI0ZERDhCQiIgZD0iTTI3Ni4wMSAzMDMuMDYyQzI3Ny44MzYgMzAzLjAyNSAyODIuMjI0IDMwMy4xODUgMjg1LjMwNCAzMDIuODY3QzI5OC45OTkgMzAxLjQ1NiAzMTEuMjQ3IDMwMi43NzEgMzAzLjY3OCAzMjAuMTlDMzAyLjM3NyAzMjMuMTgzIDI5MS40NDcgMzIxLjk3NyAyODcuMTUzIDMyMS44ODlMMjU4LjQzMyAzMjEuOTgzQzI1OC40NTYgMzE2LjAzMyAyNTguODkxIDMwOS4yMjUgMjU5LjEzNyAzMDMuMjE4QzI2NC43MzkgMzAzLjAwMiAyNzAuNCAzMDMuMDYxIDI3Ni4wMSAzMDMuMDYyWiIvPjxwYXRoIGZpbGw9IiNGOUExNTIiIGQ9Ik0yNzYuMDEgMzAzLjA2MkMyNzcuODM2IDMwMy4wMjUgMjgyLjIyNCAzMDMuMTg1IDI4NS4zMDQgMzAyLjg2N0MyOTguOTk5IDMwMS40NTYgMzExLjI0NyAzMDIuNzcxIDMwMy42NzggMzIwLjE5QzMwMi4zNzcgMzIzLjE4MyAyOTEuNDQ3IDMyMS45NzcgMjg3LjE1MyAzMjEuODg5QzI4Ny4yNjUgMzIxLjYxMyAyODcuMzY0IDMwNS40OSAyODcuMzg4IDMwMy44MDFMMjc2LjAxIDMwMy4wNjJaIi8+PHBhdGggZmlsbD0iI0ZERjJFNyIgZD0iTTI4Ny45ODUgMzM5LjU3NkMzMDMuMjIgMzM5LjQ3MiAzMTkuMDgyIDMzOS4xNDcgMzM0LjI2OSAzMzkuNDY0QzMzMS44ODQgMzM5Ljk2OCAzMjcuODAyIDMzOS45MTYgMzI2LjU0MiAzNDEuOTIxQzMyNC43NDEgMzQ0Ljc4NiAzMjUuNzU0IDM1Mi42ODIgMzI1LjcxMyAzNTYuMjczQzMyOC4wMzggMzU2LjIxNCAzMzAuODU5IDM1NS44NzQgMzMyLjg5MiAzNTYuNzQ1TDMzMy4yMTUgMzU3Ljc3MkMzMjAuMzc4IDM1OC4yOTUgMzAwLjU2NiAzNTcuOTAxIDI4Ny42MDUgMzU3LjUyNUMyODcuNTAyIDM1MS4yODEgMjg3LjY5OSAzNDUuODIzIDI4Ny45ODUgMzM5LjU3NloiLz48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImdyYWRpZW50XzMiIGdyYWRpZW50VW5pdHM9InVzZXJTcGFjZU9uVXNlIiB4MT0iMzE1Ljg1MDY1IiB5MT0iNDEyLjM2MzQ2IiB4Mj0iMjg5Ljg2NDg0IiB5Mj0iNDEzLjQ2NDAyIj48c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNGQ0UxQ0EiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiNGQkZERkYiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cGF0aCBmaWxsPSJ1cmwoI2dyYWRpZW50XzMpIiBkPSJNMzE3LjI3OSA0MDYuNjAzQzMyNC40ODkgNDA2LjU3NyAzMzEuOTA1IDQwNi40NTkgMzM5LjA5NSA0MDYuNjQ4TDM0My40MzEgNDA3LjQ3QzM0Mi4wNDkgNDA3Ljk3IDMzOS4zMjUgNDA3Ljg3NSAzMzcuNzQzIDQwNy45MDVDMzM3Ljk4NCA0MTAuNDUxIDMzOC4xNjUgNDE1LjgzOCAzMzkuMzYgNDE3Ljc1NUMzNDAuNzQ2IDQxOC4wNzQgMzQzLjA1MyA0MTguNDMyIDM0NC4wNTkgNDE5LjM3OEMzMzcuMjQ0IDQxOS42MTkgMzMwLjQyNiA0MTkuNzMzIDMyMy42MDYgNDE5LjcxOUMzMTEuOTMxIDQxOS45MzEgMzAwLjI1MyA0MTkuOTY0IDI4OC41NzYgNDE5LjgxN0MyODguNzMyIDQxNS40ODYgMjg4LjY1NSA0MTEuMDMzIDI4OC42MzggNDA2LjY5MUMyOTguMTg0IDQwNi41MTggMzA3LjczMiA0MDYuNDg5IDMxNy4yNzkgNDA2LjYwM1oiLz48cGF0aCBmaWxsPSIjRkREOEJCIiBkPSJNMzE3LjI3OSA0MDYuNjAzQzMyNC40ODkgNDA2LjU3NyAzMzEuOTA1IDQwNi40NTkgMzM5LjA5NSA0MDYuNjQ4TDM0My40MzEgNDA3LjQ3QzM0Mi4wNDkgNDA3Ljk3IDMzOS4zMjUgNDA3Ljg3NSAzMzcuNzQzIDQwNy45MDVDMzM3Ljk4NCA0MTAuNDUxIDMzOC4xNjUgNDE1LjgzOCAzMzkuMzYgNDE3Ljc1NUMzNDAuNzQ2IDQxOC4wNzQgMzQzLjA1MyA0MTguNDMyIDM0NC4wNTkgNDE5LjM3OEMzMzcuMjQ0IDQxOS42MTkgMzMwLjQyNiA0MTkuNzMzIDMyMy42MDYgNDE5LjcxOUwzMjMuODYyIDQxOS40MzFMMzIzLjc5OCA0MTguNDk0QzMyMC44NzkgNDE2LjYyMiAzMTguNzU0IDQxOS43NzYgMzE1LjI4MiA0MTYuNTc4QzMxNC45MzkgNDE0LjMyOCAzMTYuMzQ4IDQxMC4yOTQgMzE3LjAyIDQwNy44OTVDMzE4LjUwNSA0MDcuODczIDMyMS43OTIgNDA3Ljk5OSAzMjIuOTg0IDQwNy40NkwzMTcuMjc5IDQwNi42MDNaIi8+PHBhdGggZmlsbD0iI0ZERDhCQiIgZD0iTTI5OS4zMDQgNDM0LjA0N0MzMTMuMTcgNDMzLjY3OSAzMjguMTM4IDQzMy45NjYgMzQyLjA4NSA0MzMuOTc4TDM0Mi42MzggNDM1LjAwM0wzNDEuNjUxIDQzNS41NjFDMzQzLjMwOCA0MzkuOTU2IDMzOS45MTIgNDQ1LjM1NSAzNDQuMzk5IDQ0Ny4wNTlMMzQ0Ljg1OCA0NDguMTE2QzMzNS42MTkgNDQ4LjQ1MyAzMDcuMDY1IDQ0OC44OSAyOTkuMjkgNDQ3Ljk0NEMyOTkuMTIgNDQzLjUxOCAyOTkuMjcxIDQzOC41MTcgMjk5LjMwNCA0MzQuMDQ3WiIvPjxwYXRoIGZpbGw9IiNGOUExNTIiIGQ9Ik0yOTQuNzI4IDI2MS4yMTNDMjk5LjYyMyAyNjAuODUzIDMwNy4wMjMgMjYxLjA0OSAzMTIuMTAzIDI2MS4wMzRDMzE0LjgwNiAyNjEuMDUzIDMxNy45OTQgMjYwLjY4MyAzMjAuMDc2IDI2Mi43NjZDMzIzLjc3OSAyNjYuNDcgMzIzLjg2IDI3NC42ODQgMzIwLjU3NCAyNzguNzcyQzMxOC4zMzQgMjc5LjkzIDMxNC41MjUgMjc5LjY2OCAzMTEuODg2IDI3OS42NTNMMzAwLjA2NSAyNzkuNTk3QzI5Ny4yNzIgMjc5LjcxNSAyOTMuMzMxIDI3OS45MDIgMjkwLjc2NyAyNzguOTQ5QzI4Ny41NjIgMjc1LjM4MSAyODguNzI5IDI2Ny4xNjIgMjkwLjUwMiAyNjMuMDU2QzI5MS4xMyAyNjEuNjAzIDI5My4zODggMjYxLjQ2NiAyOTQuNzI4IDI2MS4yMTNaIi8+PHBhdGggZmlsbD0iI0Y2NzYxNyIgZD0iTTMxMi4xMDMgMjYxLjAzNEMzMTQuODA2IDI2MS4wNTMgMzE3Ljk5NCAyNjAuNjgzIDMyMC4wNzYgMjYyLjc2NkMzMjMuNzc5IDI2Ni40NyAzMjMuODYgMjc0LjY4NCAzMjAuNTc0IDI3OC43NzJDMzE4LjMzNCAyNzkuOTMgMzE0LjUyNSAyNzkuNjY4IDMxMS44ODYgMjc5LjY1M0MzMTQuMjIyIDI3Ny43MDUgMzEyLjUwMSAyNjQuNTI0IDMxMi4xMDMgMjYxLjAzNFoiLz48cGF0aCBmaWxsPSIjRjY3NjE3IiBkPSJNMjk0LjcyOCAyNjEuMjEzQzI5OS42MjMgMjYwLjg1MyAzMDcuMDIzIDI2MS4wNDkgMzEyLjEwMyAyNjEuMDM0QzMxMi41MDEgMjY0LjUyNCAzMTQuMjIyIDI3Ny43MDUgMzExLjg4NiAyNzkuNjUzTDMwMC4wNjUgMjc5LjU5N0MzMDIuNDg1IDI3OS4xNjkgMzA0LjQ5NiAyNzguOTY4IDMwNi43MTYgMjc3LjkxNkMzMDQuNzQ5IDI3My4yMjIgMzA1LjAxNiAyNzAuMzExIDMwNC40ODIgMjY1LjM1NkwzMDQuNDA2IDI2NS42MjZDMzA0LjA4MyAyNjQuNDA5IDMwMy42OTcgMjYzLjI3MSAzMDMuMzExIDI2Mi4wNzVDMzAwLjkxNiAyNjEuMzUzIDI5Ny4zMjggMjYxLjMzOSAyOTQuNzI4IDI2MS4yMTNaIi8+PC9zdmc+
+      mediatype: image/svg+xml
+  install:
+    strategy: deployment
+    spec:
+      permissions:
+        - serviceAccountName: paymos-webhook-operator-controller-manager
+          rules:
+            - apiGroups:
+                - payments.paymos.io
+              resources:
+                - paymoswebhookendpoints
+              verbs:
+                - get
+                - list
+                - watch
+            - apiGroups:
+                - payments.paymos.io
+              resources:
+                - paymoswebhookendpoints/status
+              verbs:
+                - get
+                - update
+            - apiGroups:
+                - ""
+              resources:
+                - secrets
+              verbs:
+                - get
+      deployments:
+        - name: paymos-webhook-operator-controller-manager
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app.kubernetes.io/name: paymos-webhook-operator
+                control-plane: controller-manager
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: paymos-webhook-operator
+                  control-plane: controller-manager
+              spec:
+                serviceAccountName: paymos-webhook-operator-controller-manager
+                securityContext:
+                  runAsNonRoot: true
+                  seccompProfile:
+                    type: RuntimeDefault
+                terminationGracePeriodSeconds: 10
+                containers:
+                  - name: manager
+                    image: quay.io/paymoslabs/paymos-webhook-operator:1.0.0
+                    imagePullPolicy: IfNotPresent
+                    args:
+                      - --health-probe-bind-address=:8081
+                      - --metrics-bind-address=:8080
+                      - --verify-bind-address=:8082
+                    env:
+                      - name: WATCH_NAMESPACE
+                        valueFrom:
+                          fieldRef:
+                            fieldPath: metadata.annotations['olm.targetNamespaces']
+                      - name: OPERATOR_NAMESPACE
+                        valueFrom:
+                          fieldRef:
+                            fieldPath: metadata.namespace
+                    ports:
+                      - name: metrics
+                        containerPort: 8080
+                        protocol: TCP
+                      - name: health
+                        containerPort: 8081
+                        protocol: TCP
+                      - name: verify
+                        containerPort: 8082
+                        protocol: TCP
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      runAsNonRoot: true
+                      capabilities:
+                        drop:
+                          - ALL
+                    livenessProbe:
+                      httpGet:
+                        path: /healthz
+                        port: 8081
+                      initialDelaySeconds: 5
+                      periodSeconds: 20
+                      timeoutSeconds: 3
+                    readinessProbe:
+                      httpGet:
+                        path: /readyz
+                        port: 8081
+                      initialDelaySeconds: 3
+                      periodSeconds: 10
+                      timeoutSeconds: 3
+                    resources:
+                      limits:
+                        cpu: 200m
+                        memory: 128Mi
+                      requests:
+                        cpu: 25m
+                        memory: 32Mi
+  installModes:
+    - supported: true
+      type: OwnNamespace
+    - supported: true
+      type: SingleNamespace
+    - supported: false
+      type: MultiNamespace
+    - supported: true
+      type: AllNamespaces
+  keywords:
+    - paymos
+    - crypto
+    - payments
+    - webhooks
+    - hmac
+    - security
+  links:
+    - name: Website
+      url: https://paymos.io
+    - name: Documentation
+      url: https://paymos.io/docs/webhooks/verify
+    - name: Overview
+      url: https://paymos.io/docs/overview
+    - name: Supported Currencies
+      url: https://paymos.io/docs/supported-currencies
+    - name: Source
+      url: https://github.com/Paymos-labs/operatorhub-paymos
+  maintainers:
+    - email: support@paymos.io
+      name: Paymos Labs
+  maturity: alpha
+  minKubeVersion: 1.25.0
+  provider:
+    name: Paymos Labs
+    url: https://paymos.io
+  relatedImages:
+    - name: paymos-webhook-operator
+      image: quay.io/paymoslabs/paymos-webhook-operator:1.0.0
+  version: 1.0.0

@@ -1,0 +1,356 @@
+apiVersion: operators.coreos.com/v1alpha1
+kind: ClusterServiceVersion
+metadata:
+  annotations:
+    alm-examples: |-
+      [
+        {
+          "apiVersion": "monitoring.grafana-operator.io/v1alpha1",
+          "kind": "GrafanaAlertRule",
+          "metadata": {
+            "name": "high-error-rate"
+          },
+          "spec": {
+            "annotations": {
+              "summary": "Error rate above 5% for 5 minutes"
+            },
+            "condition": "C",
+            "data": [
+              {
+                "datasourceUid": "grafanacloud-prom",
+                "model": {
+                  "expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m])) / sum(rate(http_requests_total[5m]))",
+                  "refId": "A"
+                },
+                "refId": "A",
+                "relativeTimeRange": {
+                  "from": 600,
+                  "to": 0
+                }
+              },
+              {
+                "datasourceUid": "__expr__",
+                "model": {
+                  "expression": "A",
+                  "reducer": "last",
+                  "refId": "B",
+                  "type": "reduce"
+                },
+                "refId": "B"
+              },
+              {
+                "datasourceUid": "__expr__",
+                "model": {
+                  "conditions": [
+                    {
+                      "evaluator": {
+                        "params": [
+                          0.05
+                        ],
+                        "type": "gt"
+                      }
+                    }
+                  ],
+                  "expression": "B",
+                  "refId": "C",
+                  "type": "threshold"
+                },
+                "refId": "C"
+              }
+            ],
+            "datasourceUid": "grafanacloud-prom",
+            "execErrState": "Error",
+            "folder": "my-service",
+            "for": "5m",
+            "interval": "1m",
+            "labels": {
+              "app": "my-service",
+              "team": "platform"
+            },
+            "noDataState": "NoData",
+            "title": "High Error Rate"
+          }
+        },
+        {
+          "apiVersion": "monitoring.grafana-operator.io/v1alpha1",
+          "kind": "GrafanaDashboard",
+          "metadata": {
+            "name": "my-service-overview"
+          },
+          "spec": {
+            "folder": "my-service",
+            "json": "{\n  \"title\": \"My Service Overview\",\n  \"panels\": []\n}\n",
+            "labels": {
+              "team": "platform"
+            },
+            "title": "My Service Overview"
+          }
+        },
+        {
+          "apiVersion": "monitoring.grafana-operator.io/v1alpha1",
+          "kind": "GrafanaSLO",
+          "metadata": {
+            "name": "api-availability"
+          },
+          "spec": {
+            "description": "99.9% of requests succeed",
+            "indicator": {
+              "params": {
+                "good": "http_requests_total{status!~\"5..\"}",
+                "total": "http_requests_total"
+              },
+              "source": "grafanacloud-prom",
+              "type": "ratio"
+            },
+            "labels": {
+              "team": "platform"
+            },
+            "target": 99.9,
+            "timeWindow": "30d",
+            "title": "API Availability"
+          }
+        }
+      ]
+    capabilities: Basic Install
+    categories: Monitoring
+    containerImage: ghcr.io/nidhirai968/grafana-cloud-operator:v1.1.0
+    description: Manage Grafana Cloud dashboards, alert rules and SLOs as Kubernetes
+      resources.
+    operators.operatorframework.io/suggested-namespace: operators
+    repository: https://github.com/nidhirai968/grafana-cloud-operator
+    support: https://github.com/nidhirai968/grafana-cloud-operator/issues
+  name: grafana-cloud-operator.v1.1.0
+spec:
+  customresourcedefinitions:
+    owned:
+    - description: A Grafana-managed alert rule, kept in sync with Grafana Cloud.
+      displayName: Grafana Alert Rule
+      kind: GrafanaAlertRule
+      name: grafanaalertrules.monitoring.grafana-operator.io
+      version: v1alpha1
+    - description: A Grafana dashboard, kept in sync with Grafana Cloud and restored
+        if edited in the UI.
+      displayName: Grafana Dashboard
+      kind: GrafanaDashboard
+      name: grafanadashboards.monitoring.grafana-operator.io
+      version: v1alpha1
+    - description: A Grafana Cloud SLO with a ratio indicator.
+      displayName: Grafana SLO
+      kind: GrafanaSLO
+      name: grafanaslos.monitoring.grafana-operator.io
+      version: v1alpha1
+  description: |
+    Grafana Cloud Operator manages **Grafana Cloud dashboards, alert rules and SLOs as code**.
+    Define them as Kubernetes resources next to your services, review them in pull requests,
+    and the operator keeps Grafana Cloud in sync.
+
+    This project is independent and not affiliated with or endorsed by Grafana Labs.
+    For self-hosted Grafana, see the official grafana-operator.
+
+    ### Features
+
+    * **Alert rules, dashboards and SLOs** as `GrafanaAlertRule`, `GrafanaDashboard` and `GrafanaSLO` resources.
+    * **Drift correction:** each resource is checked every 10 minutes; deleted resources are recreated and dashboards edited in the UI are restored.
+    * **Safe ownership:** the operator only changes or deletes Grafana resources it created, labelled with this cluster's `CLUSTER_ID`, so several clusters can share one Grafana org.
+    * **Clean deletes:** deleting a resource removes it from Grafana, even if the operator was down at the time.
+    * **Retries:** temporary Grafana errors are retried with backoff; permanent ones are shown in the resource's status.
+
+    ### Before you start
+
+    The operator needs a Grafana Cloud URL, a service account token with the **Editor** role,
+    and a `CLUSTER_ID` that names this cluster. Create them as a Secret named
+    `grafana-operator-secret` in the namespace the operator is installed in
+    (`operators` on most clusters, `openshift-operators` on OpenShift):
+
+    ```
+    kubectl create secret generic grafana-operator-secret \
+      --from-literal=GRAFANA_CLOUD_URL=https://<your-instance>.grafana.net \
+      --from-literal=GRAFANA_CLOUD_API_KEY=<your-token> \
+      --from-literal=CLUSTER_ID=<this-cluster> \
+      -n operators
+    ```
+
+    If you create or change the Secret after installing, restart the operator so it reads it:
+
+    ```
+    kubectl rollout restart deployment/grafana-cloud-operator -n operators
+    ```
+
+    Until the Secret is present, resources report
+    `GRAFANA_CLOUD_URL, GRAFANA_CLOUD_API_KEY and CLUSTER_ID must all be set` in their status
+    and nothing is sent to Grafana.
+
+    ### Security
+
+    Anyone who can create these resources, in any namespace, can create content in your Grafana
+    org with the operator's token. In a shared cluster, grant that only to people you would trust
+    with Grafana Editor access. The operator cannot read Secrets; it runs as non-root with a
+    read-only filesystem.
+  displayName: Grafana Cloud Operator
+  icon:
+  - base64data: PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KICA8cmVjdCB4PSIyIiB5PSIyIiB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHJ4PSIxMiIgZmlsbD0iIzFmMjkzNyIvPgogIDxyZWN0IHg9IjE0IiB5PSIzNCIgd2lkdGg9IjgiIGhlaWdodD0iMTYiIHJ4PSIyIiBmaWxsPSIjZjU5ZTBiIi8+CiAgPHJlY3QgeD0iMjgiIHk9IjI0IiB3aWR0aD0iOCIgaGVpZ2h0PSIyNiIgcng9IjIiIGZpbGw9IiNmOTczMTYiLz4KICA8cmVjdCB4PSI0MiIgeT0iMTQiIHdpZHRoPSI4IiBoZWlnaHQ9IjM2IiByeD0iMiIgZmlsbD0iI2VmNDQ0NCIvPgogIDxwYXRoIGQ9Ik0xMiAyMiBBMjAgMjAgMCAwIDEgNDAgMTAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2U1ZTdlYiIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KICA8cGF0aCBkPSJNMzYgNiBMNDEgMTAgTDM1IDEzIiBmaWxsPSJub25lIiBzdHJva2U9IiNlNWU3ZWIiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+Cjwvc3ZnPgo=
+    mediatype: image/svg+xml
+  install:
+    spec:
+      clusterPermissions:
+      - rules:
+        - apiGroups:
+          - monitoring.grafana-operator.io
+          resources:
+          - grafanaalertrules
+          - grafanadashboards
+          - grafanaslos
+          verbs:
+          - get
+          - list
+          - watch
+          - update
+          - patch
+        - apiGroups:
+          - monitoring.grafana-operator.io
+          resources:
+          - grafanaalertrules/status
+          - grafanadashboards/status
+          - grafanaslos/status
+          verbs:
+          - get
+          - update
+          - patch
+        - apiGroups:
+          - monitoring.grafana-operator.io
+          resources:
+          - grafanaalertrules/finalizers
+          - grafanadashboards/finalizers
+          - grafanaslos/finalizers
+          verbs:
+          - update
+        - apiGroups:
+          - ""
+          resources:
+          - events
+          verbs:
+          - create
+          - patch
+        serviceAccountName: grafana-cloud-operator
+      deployments:
+      - label:
+          app.kubernetes.io/name: grafana-cloud-operator
+        name: grafana-cloud-operator
+        spec:
+          replicas: 1
+          selector:
+            matchLabels:
+              app.kubernetes.io/name: grafana-cloud-operator
+          strategy: {}
+          template:
+            metadata:
+              creationTimestamp: null
+              labels:
+                app.kubernetes.io/name: grafana-cloud-operator
+            spec:
+              containers:
+              - args:
+                - --leader-elect
+                env:
+                - name: GRAFANA_OPERATOR_RESYNC_INTERVAL
+                  value: 10m
+                - name: GRAFANA_OPERATOR_RECONCILE_INTERVAL
+                  value: 1h
+                envFrom:
+                - secretRef:
+                    name: grafana-operator-secret
+                    optional: true
+                image: ghcr.io/nidhirai968/grafana-cloud-operator:v1.1.0
+                imagePullPolicy: IfNotPresent
+                livenessProbe:
+                  httpGet:
+                    path: /healthz
+                    port: probes
+                  initialDelaySeconds: 15
+                  periodSeconds: 20
+                name: manager
+                ports:
+                - containerPort: 8080
+                  name: metrics
+                - containerPort: 8081
+                  name: probes
+                readinessProbe:
+                  httpGet:
+                    path: /readyz
+                    port: probes
+                  initialDelaySeconds: 5
+                  periodSeconds: 10
+                resources:
+                  limits:
+                    cpu: 500m
+                    memory: 128Mi
+                  requests:
+                    cpu: 10m
+                    memory: 64Mi
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities:
+                    drop:
+                    - ALL
+                  readOnlyRootFilesystem: true
+              securityContext:
+                runAsNonRoot: true
+                seccompProfile:
+                  type: RuntimeDefault
+              serviceAccountName: grafana-cloud-operator
+              terminationGracePeriodSeconds: 10
+      permissions:
+      - rules:
+        - apiGroups:
+          - coordination.k8s.io
+          resources:
+          - leases
+          verbs:
+          - get
+          - list
+          - watch
+          - create
+          - update
+          - patch
+          - delete
+        - apiGroups:
+          - ""
+          resources:
+          - events
+          verbs:
+          - create
+          - patch
+        serviceAccountName: grafana-cloud-operator
+    strategy: deployment
+  installModes:
+  - supported: false
+    type: OwnNamespace
+  - supported: false
+    type: SingleNamespace
+  - supported: false
+    type: MultiNamespace
+  - supported: true
+    type: AllNamespaces
+  keywords:
+  - grafana
+  - grafana-cloud
+  - monitoring
+  - observability
+  - alerting
+  - slo
+  - dashboards
+  - gitops
+  links:
+  - name: Source
+    url: https://github.com/nidhirai968/grafana-cloud-operator
+  - name: Documentation
+    url: https://github.com/nidhirai968/grafana-cloud-operator#readme
+  maintainers:
+  - email: toolsinfra@gmail.com
+    name: Nidhi Rai
+  maturity: alpha
+  minKubeVersion: 1.24.0
+  provider:
+    name: nidhirai968
+    url: https://github.com/nidhirai968/grafana-cloud-operator
+  version: 1.1.0
